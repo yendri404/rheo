@@ -1,12 +1,13 @@
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, Route, RouteOption, TripReport } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
 import { useDriverTracking } from '../location/use-driver-tracking';
 import { useTripState } from '../realtime/use-trip-state';
+import { saveTripPdf } from '../reports/save-trip-pdf';
 import { useAuthenticated, useSession } from '../session/session-context';
 import { Checkmark } from '../ui/checkmark';
 import { CompanySelect } from '../ui/company-select';
@@ -71,6 +72,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const [busy, setBusy] = useState<string | null>(null);
   const [justFinishedTripId, setJustFinishedTripId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [savedPdf, setSavedPdf] = useState(false);
   // Inline instead of Alert.alert, which is a no-op on web.
   const [error, setError] = useState<string | null>(null);
   // The route the driver wants to run next — defaults to the cyclic nextRoute, overridable via dropdown.
@@ -132,6 +134,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
     if (!ok) return;
     await run('finish', async () => {
       const next = await api.finishTrip(company.id);
+      setSavedPdf(false);
       setJustFinishedTripId(trip.id);
       return next;
     });
@@ -140,27 +143,14 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   async function exportReport(tripId: string) {
     setExporting(true);
     setError(null);
+    setSavedPdf(false);
     try {
       const pdf = await api.tripReportPdf(tripId);
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-          const now = new Date();
-          const pad = (n: number) => String(n).padStart(2, '0');
-          const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-
-          const url = URL.createObjectURL(pdf);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `lista-pasajeros-${timestamp}.pdf`;
-          document.body.append(link);
-          link.click();
-         link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1_000);
-        } else {
-        await Share.share({
-          title: 'Lista de pasajeros',
-          message: 'Exporta la lista desde la versión web para descargar el PDF.',
-        });
-      }
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+      const result = await saveTripPdf(pdf, `lista-pasajeros-${timestamp}.pdf`);
+      if (result === 'saved') setSavedPdf(true);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -209,11 +199,18 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
                 <Text style={styles.exportBtnLabel}>Exportar lista de pasajeros</Text>
               )}
             </Pressable>
-            <PrimaryButton label="Ok" onPress={() => setJustFinishedTripId(null)} />
+            <PrimaryButton
+              label="Ok"
+              onPress={() => {
+                setSavedPdf(false);
+                setJustFinishedTripId(null);
+              }}
+            />
           </View>
         }
       >
         <Text style={styles.finishedText}>Carrera finalizada</Text>
+        {savedPdf && <Text style={styles.savedNotice}>PDF guardado correctamente.</Text>}
         {errorBanner}
       </ScreenLayout>
     );
@@ -376,6 +373,7 @@ const styles = StyleSheet.create({
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
+  savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {
     alignSelf: 'center',
     width: 168,
