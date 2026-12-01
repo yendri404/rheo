@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { DriverPosition } from '../realtime/use-driver-location';
+import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
 import { MapFrame } from './map-frame';
 import type { LatLng } from './proximity';
@@ -22,7 +23,7 @@ const ZOOM = 15;
 const MAP_HEIGHT = 320;
 /** Never zoom in further than this when framing driver + passenger (they may be a few meters apart). */
 const MAX_FIT_ZOOM = 17;
-/** Pixels around the framed markers; the pin is 48px tall above its tip, the attribution ~50px at the bottom. */
+/** Pixels around the framed markers; the Rheo van sits ~41px above its wheels, the attribution ~50px at the bottom. */
 const FIT_PADDING = { top: 64, bottom: 84, left: 40, right: 40 };
 
 // Metro does not emit MapLibre's worker, so it is served from public/ (see scripts/sync-maplibre-worker.mjs).
@@ -31,21 +32,18 @@ if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
 
-/** Inverted drop (map pin) in the app colors. Anchored at its tip. */
+/** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
+const PIN_WIDTH = 56;
+const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+
+/** Brand van for the driver's position. Same artwork as `Logo` / eureka-rheo-logo-white.svg. */
 function createPin(): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('aria-label', 'Ubicación del chofer');
-  el.style.width = '36px';
-  el.style.height = '48px';
+  el.style.width = `${PIN_WIDTH}px`;
+  el.style.height = `${PIN_HEIGHT}px`;
   el.style.transition = 'opacity 300ms';
-  el.innerHTML = `
-    <svg width="36" height="48" viewBox="0 0 36 48" xmlns="http://www.w3.org/2000/svg">
-      <path d="M18 1C8.6 1 1 8.6 1 18c0 12.8 17 29 17 29s17-16.2 17-29C35 8.6 27.4 1 18 1z"
-            fill="${colors.primary}" stroke="${colors.white}" stroke-width="2"/>
-      <circle cx="18" cy="18" r="7" fill="${colors.white}"/>
-      <circle cx="18" cy="18" r="3.5" fill="${colors.dark}"/>
-    </svg>`;
-  el.style.filter = 'drop-shadow(0 3px 4px rgba(0,0,0,0.35))';
+  el.innerHTML = logoSvgHtml(PIN_WIDTH, colors.primary, colors.white);
   return el;
 }
 
@@ -103,7 +101,17 @@ export function DriverMap({ position, stale, near, self }: DriverMapProps) {
       style: MAP_STYLE,
       center: [-66.9146, 10.5061],
       zoom: ZOOM,
+      // Keep a flat top-down map: no tilt, no rotate (OpenFreeMap liberty ships fill-extrusion buildings).
+      pitch: 0,
+      maxPitch: 0,
+      dragRotate: false,
       attributionControl: { compact: true },
+    });
+    map.touchPitch.disable();
+    map.on('style.load', () => {
+      for (const layer of map.getStyle().layers ?? []) {
+        if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
     });
     map.on('dragstart', () => {
       followRef.current = false;

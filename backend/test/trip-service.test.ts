@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nextRoute, type Route } from '../src/companies/company.ts';
-import { flush, setup } from './support.ts';
+import { TripService } from '../src/trips/trip-service.ts';
+import { flush, RecordingEvents, RecordingNotifier, setup, world } from './support.ts';
 
 describe('route rotation', () => {
   const routes: Route[] = [
@@ -25,7 +26,7 @@ describe('route rotation', () => {
 describe('TripService', () => {
   it('starts with no active trip and the first route of the company as the next one', async () => {
     const { service, eureka } = await setup();
-    expect(await service.state(eureka.id)).toEqual({ companyId: eureka.id, activeTrip: null, nextRoute: eureka.routes[0] });
+    expect(await service.state(eureka.id)).toMatchObject({ companyId: eureka.id, activeTrip: null, nextRoute: eureka.routes[0] });
   });
 
   it('lets the driver start a trip, publishes it and notifies only the passengers of that company', async () => {
@@ -223,7 +224,7 @@ describe('TripService', () => {
     await service.confirmStop(driver, eureka.id, beto.id);
     const state = await service.finish(driver, eureka.id);
 
-    expect(state).toEqual({ companyId: eureka.id, activeTrip: null, nextRoute: eureka.routes[1] });
+    expect(state).toMatchObject({ companyId: eureka.id, activeTrip: null, nextRoute: eureka.routes[1] });
   });
 
   it('allows finishing a trip nobody joined', async () => {
@@ -257,5 +258,37 @@ describe('TripService', () => {
     const state = await service.state(eureka.id);
     expect(state.activeTrip?.route).toEqual({ name: 'Mañana', kind: 'pickup' });
     expect(state.nextRoute?.name).toBe('Tarde');
+  });
+
+  it('orders trip report passengers by confirmation time and restricts driver access by company', async () => {
+    const { trips, users, companies, driver, ana, beto, carla, eureka } = await world();
+    let tick = 0;
+    const service = new TripService({
+      trips,
+      users,
+      companies,
+      events: new RecordingEvents(),
+      notifier: new RecordingNotifier(),
+      now: () => new Date(1_700_000_000_000 + ++tick * 60_000),
+    });
+
+    const started = await service.start(driver, eureka.id);
+    const tripId = started.activeTrip!.id;
+
+    // Ana joins first, Beto joins second, but Beto is confirmed first!
+    await service.join(ana, eureka.id);
+    await service.join(beto, eureka.id);
+    await service.confirmStop(driver, eureka.id, beto.id);
+    await service.confirmStop(driver, eureka.id, ana.id);
+    await service.finish(driver, eureka.id);
+
+    const report = await service.reportForDriver(driver, tripId);
+    expect(report.companyName).toBe('Eureka');
+    expect(report.route).toEqual({ name: 'Mañana', kind: 'pickup' });
+    expect(report.passengers.map((p) => [p.order, p.name])).toEqual([
+      [1, 'Beto'],
+      [2, 'Ana'],
+    ]);
+    await expect(service.reportForDriver(carla, tripId)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });

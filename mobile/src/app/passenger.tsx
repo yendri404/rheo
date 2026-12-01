@@ -12,6 +12,7 @@ import { useDriverLocation } from '../realtime/use-driver-location';
 import { useOwnLocation } from '../realtime/use-own-location';
 import { useTripState } from '../realtime/use-trip-state';
 import { useAuthenticated, useSession } from '../session/session-context';
+import { InstallAppButton } from '../ui/install-app-button';
 import { motion } from '../ui/motion';
 import { PrimaryButton } from '../ui/primary-button';
 import { Greeting } from '../ui/greeting';
@@ -102,7 +103,9 @@ function PassengerScreen() {
         state && (
           <>
             <PrimaryButton
-              label={pickedUp ? 'A bordo' : joined ? 'Confirmado' : 'Usaré el transporte'}
+              label={pickedUp
+                  ? (trip?.route.kind === 'pickup' ? '¡Ya a bordo!' : '¡En parada!')
+                  : joined ? 'Confirmado' : 'Usaré el transporte'}
               onPress={() => {
                 // Browsers only allow asking for notification permission from a tap like this one.
                 prepareLocalNotifications().catch(() => {});
@@ -180,6 +183,7 @@ function PassengerScreen() {
               {error}
             </Text>
           )}
+          <InstallAppButton />
         </View>
       )}
     </ScreenLayout>

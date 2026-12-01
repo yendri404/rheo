@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../shared/app-error.ts';
+import { renderTripReportPdf } from '../trips/report-pdf.ts';
 import type { AdminService } from './admin-service.ts';
 import { LoginThrottle } from './login-throttle.ts';
 
@@ -167,5 +168,21 @@ export function registerAdminRoutes(
     const { id } = idParams.parse(request.params);
     await adminService.deleteCompany(id);
     return reply.status(204).send();
+  });
+
+  app.get('/admin/trips', async (request) => {
+    await requireAdmin(request);
+    const query = z.object({ companyId: z.uuid().optional() }).parse(request.query);
+    return { trips: await adminService.listTrips(query.companyId) };
+  });
+
+  app.get('/admin/trips/:id/report', async (request, reply) => {
+    await requireAdmin(request);
+    const { id } = idParams.parse(request.params);
+    const report = await adminService.getTripReport(id);
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', 'attachment; filename="lista-pasajeros.pdf"')
+      .send(await renderTripReportPdf(report));
   });
 }

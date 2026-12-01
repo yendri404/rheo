@@ -39,6 +39,7 @@
         <div class="segmented sections" role="tablist" aria-label="Sección">
           <button type="button" role="tab" data-section="users" aria-selected="true">Usuarios</button>
           <button type="button" role="tab" data-section="companies" aria-selected="false">Empresas</button>
+          <button type="button" role="tab" data-section="trips" aria-selected="false">Carreras</button>
         </div>
 
         <section id="users-view">
@@ -91,6 +92,31 @@
               <tbody id="companies-body"></tbody>
             </table>
             <p id="companies-empty" class="empty" hidden>Todavía no hay empresas. Crea la primera con "+ Nueva empresa".</p>
+          </div>
+        </section>
+
+        <section id="trips-view" hidden>
+          <div class="toolbar">
+            <select id="trips-company-filter" aria-label="Filtrar carreras por empresa"></select>
+            <button id="refresh-trips" class="ghost" type="button">Actualizar</button>
+          </div>
+
+          <div class="card table-card">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Empresa</th>
+                  <th>Ruta</th>
+                  <th>Chofer</th>
+                  <th>Pasajeros</th>
+                  <th>Estado</th>
+                  <th class="actions-col"><span class="sr-only">Exportar</span></th>
+                </tr>
+              </thead>
+              <tbody id="trips-body"></tbody>
+            </table>
+            <p id="trips-empty" class="empty" hidden>Todavía no hay carreras registradas.</p>
           </div>
         </section>
       </div>

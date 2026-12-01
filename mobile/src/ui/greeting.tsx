@@ -13,14 +13,13 @@ export function Greeting({ name }: { name: string }) {
   return (
     <>
       <Text style={styles.greeting}>{greetingFor()}</Text>
-      <Text style={styles.name} numberOfLines={1}>
-        {name}
-      </Text>
+      {/* No numberOfLines / adjustsFontSizeToFit: long "nombre apellido" wraps instead of clipping. */}
+      <Text style={styles.name}>{name}</Text>
     </>
   );
 }
 
 const styles = StyleSheet.create({
   greeting: { fontFamily: fonts.regular, fontSize: 18, color: colors.white, marginTop: 24 },
-  name: { fontFamily: fonts.regular, fontSize: 38, color: colors.background, marginTop: 4 },
+  name: { fontFamily: fonts.regular, fontSize: 36, color: colors.background, marginTop: 4, lineHeight: 42 },
 });

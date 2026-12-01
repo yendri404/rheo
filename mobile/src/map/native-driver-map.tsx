@@ -1,8 +1,8 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Camera, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
+import { Logo, logoHeightForWidth } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
 import type { DriverMapProps } from './driver-map';
 import { framingFor, type Framing } from './framing';
@@ -12,11 +12,13 @@ import type { LatLng } from './proximity';
 /** Free vector tiles, no API key (https://openfreemap.org). Same style as the web map. */
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
-/** Points around the framed markers; the pin is ~44pt tall above its tip. */
+/** Points around the framed markers; the Rheo van sits ~41pt above its wheels. */
 const FIT_PADDING = { top: 64, bottom: 48, left: 40, right: 40 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
-const PIN_SIZE = 44;
+/** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
+const PIN_WIDTH = 56;
+const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
 /**
@@ -123,7 +125,7 @@ export function NativeDriverMap({ position, stale, near, self }: DriverMapProps)
         {shown && (
           <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom">
             <View style={[styles.pin, stale && styles.pinStale]} accessibilityLabel="Ubicación del chofer">
-              <MaterialCommunityIcons name="map-marker" size={PIN_SIZE} color={colors.primary} />
+              <Logo width={PIN_WIDTH} color={colors.primary} cutout={colors.white} labeled={false} />
             </View>
           </Marker>
         )}
@@ -150,12 +152,8 @@ export function NativeDriverMap({ position, stale, near, self }: DriverMapProps)
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   pin: {
-    width: PIN_SIZE,
-    height: PIN_SIZE,
-    shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 3 },
+    width: PIN_WIDTH,
+    height: PIN_HEIGHT,
   },
   pinStale: { opacity: 0.45 },
   selfDot: {

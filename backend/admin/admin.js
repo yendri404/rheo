@@ -26,9 +26,11 @@
   const state = {
     users: [],
     companies: [],
+    trips: [],
     section: 'users',
     filter: 'all',
     companyFilter: '',
+    tripsCompanyFilter: '',
     query: '',
     editing: null,
     editingCompany: null,
@@ -96,6 +98,20 @@
     return payload;
   }
 
+  async function download(path) {
+    let response;
+    try {
+      response = await fetch(path, { headers: { accept: 'application/pdf', ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    } catch {
+      throw new ApiError(0, 'NETWORK', 'Network error');
+    }
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new ApiError(response.status, payload?.error?.code ?? 'UNKNOWN', payload?.error?.message ?? '');
+    }
+    return response.blob();
+  }
+
   const messageFor = (error) => MESSAGES[error.code] ?? 'Ocurrió un error inesperado.';
 
   // ---------- views ----------
@@ -120,9 +136,11 @@
     state.section = section;
     $('users-view').hidden = section !== 'users';
     $('companies-view').hidden = section !== 'companies';
+    $('trips-view').hidden = section !== 'trips';
     for (const tab of document.querySelectorAll('[data-section]')) {
       tab.setAttribute('aria-selected', String(tab.dataset.section === section));
     }
+    if (section === 'trips') loadTrips();
   }
 
   function signOut() {
@@ -188,6 +206,8 @@
     renderCompanyFilter();
     renderUsers();
     renderCompanies();
+    renderTripsCompanyFilter();
+    renderTrips();
   }
 
   function renderCompanyFilter() {
@@ -196,6 +216,68 @@
     select.replaceChildren(new Option('Todas las empresas', ''));
     for (const company of state.companies) select.add(new Option(company.name, company.id));
     select.value = state.companyFilter;
+  }
+
+  function renderTripsCompanyFilter() {
+    const select = $('trips-company-filter');
+    if (!state.companies.some((company) => company.id === state.tripsCompanyFilter)) state.tripsCompanyFilter = '';
+    select.replaceChildren(new Option('Todas las empresas', ''));
+    for (const company of state.companies) select.add(new Option(company.name, company.id));
+    select.value = state.tripsCompanyFilter;
+  }
+
+  async function loadTrips() {
+    try {
+      const qs = state.tripsCompanyFilter ? `?companyId=${encodeURIComponent(state.tripsCompanyFilter)}` : '';
+      const payload = await api('GET', `/admin/trips${qs}`);
+      state.trips = payload.trips;
+      renderTrips();
+    } catch (error) {
+      if (error.status !== 401) toast(messageFor(error), true);
+    }
+  }
+
+  async function exportTrip(trip) {
+    try {
+      const blob = await download(`/admin/trips/${encodeURIComponent(trip.id)}/report`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `rheo-${trip.route.name.toLowerCase().replace(/\s+/g, '-')}-${trip.startedAt.slice(0, 10)}.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (error) {
+      if (error.status !== 401) toast(messageFor(error), true);
+    }
+  }
+
+  function renderTrips() {
+    const body = $('trips-body');
+    body.replaceChildren();
+    for (const trip of state.trips) {
+      const row = document.createElement('tr');
+      const dateStr = new Date(trip.startedAt).toLocaleString('es-VE', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const statusLabel = trip.status === 'active' ? 'En curso' : 'Finalizada';
+      const actions = document.createElement('td');
+      actions.className = 'actions';
+      actions.append(button('Exportar', 'primary', `Exportar lista de ${trip.route.name}`, () => exportTrip(trip)));
+      row.append(
+        cell(dateStr, 'Fecha'),
+        cell(trip.companyName || '—', 'Empresa'),
+        cell(`${trip.route.name} (${trip.route.kind === 'pickup' ? 'Recogida' : 'Destino'})`, 'Ruta'),
+        cell(trip.driverName || '—', 'Chofer'),
+        cell(String(trip.passengers.length), 'Pasajeros'),
+        cell(statusLabel, 'Estado'),
+        actions,
+      );
+      body.append(row);
+    }
+    $('trips-empty').hidden = state.trips.length > 0;
   }
 
   function renderUsers() {
@@ -645,6 +727,11 @@
     state.companyFilter = event.target.value;
     renderUsers();
   });
+  $('trips-company-filter').addEventListener('change', (event) => {
+    state.tripsCompanyFilter = event.target.value;
+    loadTrips();
+  });
+  $('refresh-trips').addEventListener('click', loadTrips);
   $('search').addEventListener('input', (event) => {
     state.query = event.target.value;
     renderUsers();

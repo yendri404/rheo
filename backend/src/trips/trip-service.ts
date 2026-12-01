@@ -2,7 +2,7 @@ import { nextRoute, type CompanyRepository } from '../companies/company.ts';
 import { AppError } from '../shared/app-error.ts';
 import { isMember, type Role, type User, type UserRepository } from '../users/user.ts';
 import type { TripEvents, TripNotifier, TripRepository, TripState } from './ports.ts';
-import type { ActiveTrip } from './trip.ts';
+import type { ActiveTrip, TripRecord, TripReport } from './trip.ts';
 
 type Dependencies = {
   trips: TripRepository;
@@ -41,7 +41,8 @@ export class TripService {
       this.#trips.lastRouteId(companyId),
       this.#companies.findById(companyId),
     ]);
-    return { companyId, activeTrip, nextRoute: nextRoute(company?.routes ?? [], lastRouteId) };
+    const routes = company?.routes ?? [];
+    return { companyId, activeTrip, nextRoute: nextRoute(routes, lastRouteId), routes };
   }
 
   /** Every running trip, across companies. */
@@ -49,10 +50,44 @@ export class TripService {
     return this.#trips.listActive();
   }
 
-  async start(actor: User, companyId: string): Promise<TripState> {
+  /** Recent trips (active or finished) with company names resolved, newest first. */
+  async history(companyId?: string): Promise<TripReport[]> {
+    const [records, companies] = await Promise.all([
+      this.#trips.listHistory({ companyId }),
+      this.#companies.list(),
+    ]);
+    const names = new Map(companies.map((c) => [c.id, c.name]));
+    return records.map((record) => toReport(record, names.get(record.companyId) ?? ''));
+  }
+
+  /** Single trip report (for admin). Throws TRIP_NOT_FOUND if missing. */
+  async reportById(tripId: string): Promise<TripReport> {
+    const record = await this.#trips.findRecord(tripId);
+    if (!record) throw new AppError('TRIP_NOT_FOUND', 'Trip not found.');
+    const company = await this.#companies.findById(record.companyId);
+    return toReport(record, company?.name ?? '');
+  }
+
+  /** Single trip report for a driver belonging to the trip's company. */
+  async reportForDriver(actor: User, tripId: string): Promise<TripReport> {
+    const record = await this.#trips.findRecord(tripId);
+    if (!record) throw new AppError('TRIP_NOT_FOUND', 'Trip not found.');
+    requireAccess(actor, 'driver', record.companyId);
+    const company = await this.#companies.findById(record.companyId);
+    return toReport(record, company?.name ?? '');
+  }
+
+  async start(actor: User, companyId: string, routeId?: string): Promise<TripState> {
     requireAccess(actor, 'driver', companyId);
-    const { nextRoute: route } = await this.state(companyId);
+    const tripState = await this.state(companyId);
+    let route = tripState.nextRoute;
     if (!route) throw new AppError('NO_ROUTES', 'This company has no routes yet.');
+    // If the driver picked a specific route, use it (must belong to this company).
+    if (routeId !== undefined) {
+      const picked = tripState.routes.find((r) => r.id === routeId);
+      if (!picked) throw new AppError('ROUTE_NOT_FOUND', 'The selected route does not belong to this company.');
+      route = picked;
+    }
     await this.#trips.start({ companyId, route, driverId: actor.id, at: this.#now() });
     // Notifications must never block or fail the start itself.
     this.#notifyPassengers(companyId, route.name).catch(this.#onBackgroundError);
@@ -125,4 +160,25 @@ function requireAccess(actor: User, role: Role, companyId: string): void {
 
 function noActiveTrip(): AppError {
   return new AppError('NO_ACTIVE_TRIP', 'There is no active trip.');
+}
+
+function toReport(record: TripRecord, companyName: string): TripReport {
+  return {
+    id: record.id,
+    companyId: record.companyId,
+    companyName,
+    driverName: record.driverName,
+    route: record.route,
+    status: record.status,
+    startedAt: record.startedAt.toISOString(),
+    finishedAt: record.finishedAt ? record.finishedAt.toISOString() : null,
+    passengers: record.passengers.map((passenger, index) => ({
+      order: index + 1,
+      userId: passenger.userId,
+      name: passenger.name,
+      address: passenger.address,
+      joinedAt: passenger.joinedAt.toISOString(),
+      confirmedAt: passenger.confirmedAt ? passenger.confirmedAt.toISOString() : null,
+    })),
+  };
 }
