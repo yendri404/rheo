@@ -459,4 +459,34 @@ describe('admin company management', () => {
     expect((await call('GET', '/admin/companies', admin)).json().companies.map((c: { name: string }) => c.name)).toEqual(['Eureka']);
     expect((await call('DELETE', `/admin/companies/${acme.id}`, admin)).statusCode).toBe(404);
   });
+
+  it('lists trips and renders a branded HTML report for export', async () => {
+    const { call, adminLogin, userLogin, ana, inEureka } = await setup();
+    const admin = await adminLogin();
+    const driver = await userLogin('driver@test.dev');
+    const passenger = await userLogin('ana@test.dev');
+
+    const started = await call('POST', `/trips${inEureka}`, driver);
+    const tripId = started.json().activeTrip.id;
+    await call('POST', '/trips/current/passengers', passenger);
+    await call('POST', `/trips/current/passengers/${ana.id}/confirm${inEureka}`, driver);
+    await call('POST', `/trips/current/finish${inEureka}`, driver);
+
+    const list = await call('GET', '/admin/trips', admin);
+    expect(list.statusCode).toBe(200);
+    expect(list.json().trips).toHaveLength(1);
+    expect(list.json().trips[0]).toMatchObject({
+      id: tripId,
+      companyName: 'Eureka',
+      route: { name: 'Mañana', kind: 'pickup' },
+      status: 'finished',
+    });
+
+    const report = await call('GET', `/admin/trips/${tripId}/report`, admin);
+    expect(report.statusCode).toBe(200);
+    expect(report.headers['content-type']).toContain('application/pdf');
+    expect(report.headers['content-disposition']).toContain('attachment');
+    expect(report.body.startsWith('%PDF-')).toBe(true);
+    expect(report.body.length).toBeGreaterThan(1_000);
+  });
 });

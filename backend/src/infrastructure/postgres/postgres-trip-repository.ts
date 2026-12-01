@@ -1,7 +1,7 @@
 import type { RouteKind } from '../../companies/company.ts';
 import { AppError } from '../../shared/app-error.ts';
 import type { NewTrip, TripRepository } from '../../trips/ports.ts';
-import type { ActiveTrip } from '../../trips/trip.ts';
+import type { ActiveTrip, TripRecord } from '../../trips/trip.ts';
 import { isUniqueViolation, type Sql } from './database.ts';
 
 type TripRow = {
@@ -16,6 +16,12 @@ type TripRow = {
   address: string | null;
   joined_at: Date | null;
   confirmed_at: Date | null;
+};
+
+type TripRecordRow = TripRow & {
+  driver_name: string | null;
+  status: 'active' | 'finished';
+  finished_at: Date | null;
 };
 
 /**
@@ -107,6 +113,42 @@ export class PostgresTripRepository implements TripRepository {
     });
   }
 
+  async listHistory(options?: { companyId?: string; limit?: number }): Promise<TripRecord[]> {
+    const sql = this.#sql;
+    const limit = options?.limit ?? 100;
+    const rows = await sql<TripRecordRow[]>`
+      WITH recent AS (
+        SELECT id, seq, company_id, driver_id, route_name, route_kind, status, started_at, finished_at
+        FROM trips
+        ${options?.companyId ? sql`WHERE company_id = ${options.companyId}` : sql``}
+        ORDER BY seq DESC
+        LIMIT ${limit}
+      )
+      SELECT t.id, t.company_id, t.driver_id, d.name AS driver_name,
+        t.route_name, t.route_kind, t.status, t.started_at, t.finished_at,
+        tp.user_id, u.name, u.address, tp.joined_at, tp.confirmed_at
+      FROM recent t
+      LEFT JOIN users d ON d.id = t.driver_id
+      LEFT JOIN trip_passengers tp ON tp.trip_id = t.id
+      LEFT JOIN users u ON u.id = tp.user_id
+      ORDER BY t.seq DESC, tp.confirmed_at ASC NULLS LAST, tp.joined_at ASC, u.name ASC`;
+    return groupRecords(rows);
+  }
+
+  async findRecord(tripId: string): Promise<TripRecord | null> {
+    const rows = await this.#sql<TripRecordRow[]>`
+      SELECT t.id, t.company_id, t.driver_id, d.name AS driver_name,
+        t.route_name, t.route_kind, t.status, t.started_at, t.finished_at,
+        tp.user_id, u.name, u.address, tp.joined_at, tp.confirmed_at
+      FROM trips t
+      LEFT JOIN users d ON d.id = t.driver_id
+      LEFT JOIN trip_passengers tp ON tp.trip_id = t.id
+      LEFT JOIN users u ON u.id = tp.user_id
+      WHERE t.id = ${tripId}
+      ORDER BY tp.confirmed_at ASC NULLS LAST, tp.joined_at ASC, u.name ASC`;
+    return groupRecords(rows)[0] ?? null;
+  }
+
   /** Running trips with their passengers: the one of a company, or all of them. */
   async #active(companyId: string | null): Promise<ActiveTrip[]> {
     const sql = this.#sql;
@@ -144,4 +186,35 @@ export class PostgresTripRepository implements TripRepository {
     }
     return [...trips.values()];
   }
+}
+
+function groupRecords(rows: TripRecordRow[]): TripRecord[] {
+  const trips = new Map<string, TripRecord>();
+  for (const row of rows) {
+    let trip = trips.get(row.id);
+    if (!trip) {
+      trip = {
+        id: row.id,
+        companyId: row.company_id,
+        driverId: row.driver_id,
+        driverName: row.driver_name,
+        route: { name: row.route_name, kind: row.route_kind },
+        status: row.status,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+        passengers: [],
+      };
+      trips.set(row.id, trip);
+    }
+    if (row.user_id !== null) {
+      trip.passengers.push({
+        userId: row.user_id,
+        name: row.name ?? '',
+        address: row.address ?? '',
+        joinedAt: row.joined_at!,
+        confirmedAt: row.confirmed_at,
+      });
+    }
+  }
+  return [...trips.values()];
 }

@@ -148,7 +148,7 @@ describe('HTTP API', () => {
 
     const finished = await call('POST', `/trips/current/finish${inEureka}`, driver);
     expect(finished.statusCode).toBe(200);
-    expect(finished.json()).toEqual({
+    expect(finished.json()).toMatchObject({
       role: 'driver',
       companyId: eureka.id,
       nextRoute: { name: 'Norte', kind: 'dropoff' },

@@ -1,5 +1,6 @@
 import type { CompanyChanges, CompanyRepository, CompanyWithRoutes, RouteInput } from '../companies/company.ts';
 import { AppError } from '../shared/app-error.ts';
+import type { TripReport } from '../trips/trip.ts';
 import type { TripService } from '../trips/trip-service.ts';
 import { hashPassword } from '../users/password.ts';
 import { isMember, type Role, type User, type UserPatch, type UserRepository, type UserSummary } from '../users/user.ts';
@@ -107,6 +108,14 @@ export class AdminService {
       throw new AppError('COMPANY_HAS_MEMBERS', 'Move or remove the users of this company before deleting it.');
     }
     await this.#companies.delete(id);
+  }
+
+  listTrips(companyId?: string): Promise<TripReport[]> {
+    return this.#tripService.history(companyId);
+  }
+
+  getTripReport(tripId: string): Promise<TripReport> {
+    return this.#tripService.reportById(tripId);
   }
 
   /** Passengers have no company selector, so they belong to exactly one; drivers to one or more. */

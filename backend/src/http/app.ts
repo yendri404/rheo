@@ -10,6 +10,7 @@ import { resolveCompany } from '../companies/access.ts';
 import type { CompanyRepository } from '../companies/company.ts';
 import { registerLocationRoutes } from '../location/location-relay.ts';
 import { AppError, type ErrorCode } from '../shared/app-error.ts';
+import { renderTripReportPdf } from '../trips/report-pdf.ts';
 import type { TripService } from '../trips/trip-service.ts';
 import { viewFor } from '../trips/views.ts';
 import type { AuthService } from '../users/auth-service.ts';
@@ -45,6 +46,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   PASSENGER_NOT_IN_TRIP: 404,
   TRIP_ALREADY_ACTIVE: 409,
   NO_ACTIVE_TRIP: 409,
+  TRIP_NOT_FOUND: 404,
   PENDING_STOPS: 409,
   STOP_ALREADY_CONFIRMED: 409,
   VALIDATION_FAILED: 400,
@@ -54,6 +56,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   NO_ROUTES: 409,
   NO_COMPANY: 409,
   COMPANY_REQUIRED: 400,
+  ROUTE_NOT_FOUND: 404,
   COMPANY_NOT_FOUND: 404,
   COMPANY_NAME_TAKEN: 409,
   COMPANY_HAS_MEMBERS: 409,
@@ -71,6 +74,8 @@ const pushTokenBody = z.object({ token: z.string().min(1).max(300).nullable() })
 const passengerParams = z.object({ userId: z.uuid() });
 /** Drivers registered in several companies say which one they are working with. */
 const companyQuery = z.object({ companyId: z.uuid().optional() });
+/** Driver may optionally name the route to start (overrides the cyclic next one). */
+const startTripBody = z.object({ routeId: z.uuid().optional() }).optional();
 const wsAuthMessage = z.object({ type: z.literal('auth'), token: z.string(), companyId: z.uuid().optional() });
 
 export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
@@ -149,7 +154,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   app.post('/trips', async (request, reply) => {
     const { user, companyId } = await currentAccess(request);
-    return reply.status(201).send(viewFor(await tripService.start(user, companyId), user));
+    const body = startTripBody.parse(request.body);
+    return reply.status(201).send(viewFor(await tripService.start(user, companyId, body?.routeId), user));
   });
 
   app.post('/trips/current/passengers', async (request) => {
@@ -171,6 +177,16 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   app.post('/trips/current/finish', async (request) => {
     const { user, companyId } = await currentAccess(request);
     return viewFor(await tripService.finish(user, companyId), user);
+  });
+
+  app.get('/trips/:id/report', async (request, reply) => {
+    const user = await currentUser(request);
+    const { id } = z.object({ id: z.uuid() }).parse(request.params);
+    const report = await tripService.reportForDriver(user, id);
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', 'attachment; filename="lista-pasajeros.pdf"')
+      .send(await renderTripReportPdf(report));
   });
 
   // The token travels in the first message, not the URL, so it never lands in access logs.

@@ -74,6 +74,20 @@ async function request<T>(path: string, { method = 'GET', token, body }: Request
   return payload as T;
 }
 
+async function download(path: string, token: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${apiUrl()}${path}`, { headers: { accept: 'application/pdf', authorization: `Bearer ${token}` } });
+  } catch {
+    throw new ApiError(0, 'NETWORK', 'Network error');
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, payload?.error?.code ?? 'UNKNOWN', payload?.error?.message ?? 'Request failed');
+  }
+  return response.blob();
+}
+
 export type AuthResult = { token: string; user: User };
 
 export function login(email: string, password: string) {
@@ -90,13 +104,15 @@ export function authenticatedApi(token: string) {
     setPushToken: (pushToken: string | null) =>
       request<void>('/me/push-token', { method: 'PUT', token, body: { token: pushToken } }),
     currentTrip: (companyId?: string) => request<TripStateView>(`/trips/current${inCompany(companyId)}`, { token }),
-    startTrip: (companyId?: string) => request<TripStateView>(`/trips${inCompany(companyId)}`, { method: 'POST', token }),
+    startTrip: (companyId?: string, routeId?: string) =>
+      request<TripStateView>(`/trips${inCompany(companyId)}`, { method: 'POST', token, body: routeId ? { routeId } : undefined }),
     joinTrip: () => request<TripStateView>('/trips/current/passengers', { method: 'POST', token }),
     leaveTrip: () => request<TripStateView>('/trips/current/passengers', { method: 'DELETE', token }),
     confirmStop: (userId: string, companyId?: string) =>
       request<TripStateView>(`/trips/current/passengers/${userId}/confirm${inCompany(companyId)}`, { method: 'POST', token }),
     finishTrip: (companyId?: string) =>
       request<TripStateView>(`/trips/current/finish${inCompany(companyId)}`, { method: 'POST', token }),
+    tripReportPdf: (tripId: string) => download(`/trips/${tripId}/report`, token),
     /** Driver only. Fails with 409 NO_ACTIVE_TRIP once the trip is over. */
     reportLocation: (position: PositionReport) => request<void>('/location', { method: 'POST', token, body: position }),
   };

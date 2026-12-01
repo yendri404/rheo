@@ -4,6 +4,8 @@ import type { TripState } from './ports.ts';
 import { allStopsConfirmed } from './trip.ts';
 
 export type RouteView = { name: string; kind: RouteKind };
+/** Route with its id, for the driver's route selection dropdown. */
+export type RouteOptionView = { id: string; name: string; kind: RouteKind };
 
 export type DriverTripView = {
   id: string;
@@ -25,7 +27,7 @@ export type PassengerTripView = {
 
 /** `nextRoute` is null while the company has no routes. */
 export type StateView =
-  | { role: 'driver'; companyId: string; nextRoute: RouteView | null; activeTrip: DriverTripView | null }
+  | { role: 'driver'; companyId: string; nextRoute: RouteView | null; routes: RouteOptionView[]; activeTrip: DriverTripView | null }
   | { role: 'passenger'; companyId: string; nextRoute: RouteView | null; activeTrip: PassengerTripView | null };
 
 export function viewFor(state: TripState, user: User): StateView {
@@ -36,6 +38,7 @@ export function viewFor(state: TripState, user: User): StateView {
       role: 'driver',
       companyId: state.companyId,
       nextRoute,
+      routes: state.routes.map((r) => ({ id: r.id, name: r.name, kind: r.kind })),
       activeTrip: trip && {
         id: trip.id,
         route: trip.route,

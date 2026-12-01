@@ -4,6 +4,8 @@ export type Role = 'driver' | 'passenger';
 /** `pickup` routes collect passengers and show the driver on a map; `dropoff` routes take them home. */
 export type RouteKind = 'pickup' | 'dropoff';
 export type Route = { name: string; kind: RouteKind };
+/** Route with its id, returned only to the driver so they can select which one to run. */
+export type RouteOption = { id: string; name: string; kind: RouteKind };
 
 export type Company = { id: string; name: string };
 
@@ -37,7 +39,7 @@ export type PassengerTrip = {
 };
 
 /** `nextRoute` is null while the company has no routes. */
-export type DriverState = { role: 'driver'; companyId: string; nextRoute: Route | null; activeTrip: DriverTrip | null };
+export type DriverState = { role: 'driver'; companyId: string; nextRoute: Route | null; routes: RouteOption[]; activeTrip: DriverTrip | null };
 export type PassengerState = {
   role: 'passenger';
   companyId: string;
@@ -45,3 +47,24 @@ export type PassengerState = {
   activeTrip: PassengerTrip | null;
 };
 export type TripStateView = DriverState | PassengerState;
+
+export type TripReportPassenger = {
+  order: number;
+  userId: string;
+  name: string;
+  address: string;
+  joinedAt: string;
+  confirmedAt: string | null;
+};
+
+export type TripReport = {
+  id: string;
+  companyId: string;
+  companyName: string;
+  driverName: string | null;
+  route: Route;
+  status: 'active' | 'finished';
+  startedAt: string;
+  finishedAt: string | null;
+  passengers: TripReportPassenger[];
+};

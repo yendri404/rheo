@@ -1,5 +1,5 @@
 import type { Route } from '../companies/company.ts';
-import type { ActiveTrip } from './trip.ts';
+import type { ActiveTrip, TripRecord } from './trip.ts';
 
 /** The trip state of one company. */
 export type TripState = {
@@ -7,6 +7,8 @@ export type TripState = {
   activeTrip: ActiveTrip | null;
   /** Route the next started trip will use; null while the company has no routes. */
   nextRoute: Route | null;
+  /** All routes of the company, in rotation order. Empty when the company has no routes. */
+  routes: Route[];
 };
 
 export type NewTrip = { companyId: string; route: Route; driverId: string; at: Date };
@@ -30,6 +32,10 @@ export interface TripRepository {
   /** Idempotent: confirming twice keeps the original confirmation time. */
   confirmStop(tripId: string, userId: string, at: Date): Promise<'confirmed' | 'not_in_trip'>;
   finish(tripId: string, at: Date): Promise<'finished' | 'pending_stops' | 'trip_not_active'>;
+  /** Recent trips (newest first), optionally scoped to one company. */
+  listHistory(options?: { companyId?: string; limit?: number }): Promise<TripRecord[]>;
+  /** Single trip record (active or finished) with passengers in stop order, or null if not found. */
+  findRecord(tripId: string): Promise<TripRecord | null>;
 }
 
 /** Realtime fan-out of a company's current state to its connected members. */

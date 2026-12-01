@@ -81,7 +81,7 @@ export function RouteBanner({ label, highlighted, size = 'compact' }: Props) {
   }));
 
   return (
-    <Animated.View style={[styles.row, rowStyle]} accessible accessibilityLabel={`Ruta ${label}`}>
+    <Animated.View style={[styles.row, rowStyle]} accessibilityLabel={`Ruta ${label}`}>
       <Animated.View style={[styles.notch, notchStyle]} />
       <Animated.View style={[styles.body, bodyStyle]}>
         <Animated.Text style={[styles.label, textStyle]} numberOfLines={1}>

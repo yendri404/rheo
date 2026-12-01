@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { RouteKind } from '../../companies/company.ts';
 import { AppError } from '../../shared/app-error.ts';
 import type { NewTrip, TripRepository } from '../../trips/ports.ts';
-import type { ActiveTrip } from '../../trips/trip.ts';
+import { sortPassengersInOrder, type ActiveTrip, type TripRecord } from '../../trips/trip.ts';
 import type { UserRepository } from '../../users/user.ts';
 
 type StoredPassenger = { userId: string; joinedAt: Date; confirmedAt: Date | null };
@@ -92,17 +92,27 @@ export class InMemoryTripRepository implements TripRepository {
     return 'finished';
   }
 
+  async listHistory(options?: { companyId?: string; limit?: number }): Promise<TripRecord[]> {
+    const limit = options?.limit ?? 100;
+    const filtered = options?.companyId
+      ? this.#trips.filter((trip) => trip.companyId === options.companyId)
+      : this.#trips;
+    // Newest first, matching Postgres `ORDER BY t.seq DESC`.
+    const recent = [...filtered].reverse().slice(0, limit);
+    return Promise.all(recent.map((trip) => this.#toRecord(trip)));
+  }
+
+  async findRecord(tripId: string): Promise<TripRecord | null> {
+    const trip = this.#trips.find((candidate) => candidate.id === tripId);
+    return trip ? this.#toRecord(trip) : null;
+  }
+
   #activeById(tripId: string): StoredTrip | undefined {
     return this.#trips.find((trip) => trip.id === tripId && trip.finishedAt === null);
   }
 
   async #toActive(trip: StoredTrip): Promise<ActiveTrip> {
-    const passengers = await Promise.all(
-      trip.passengers.map(async (passenger) => {
-        const user = await this.#users.findById(passenger.userId);
-        return { ...passenger, name: user?.name ?? '', address: user?.address ?? '' };
-      }),
-    );
+    const passengers = await this.#resolvePassengers(trip);
     return {
       id: trip.id,
       companyId: trip.companyId,
@@ -111,5 +121,32 @@ export class InMemoryTripRepository implements TripRepository {
       startedAt: trip.startedAt,
       passengers,
     };
+  }
+
+  async #toRecord(trip: StoredTrip): Promise<TripRecord> {
+    const [passengers, driver] = await Promise.all([
+      this.#resolvePassengers(trip),
+      this.#users.findById(trip.driverId),
+    ]);
+    return {
+      id: trip.id,
+      companyId: trip.companyId,
+      driverId: trip.driverId,
+      driverName: driver?.name ?? null,
+      route: { ...trip.route },
+      status: trip.finishedAt === null ? 'active' : 'finished',
+      startedAt: trip.startedAt,
+      finishedAt: trip.finishedAt,
+      passengers: sortPassengersInOrder(passengers),
+    };
+  }
+
+  #resolvePassengers(trip: StoredTrip) {
+    return Promise.all(
+      trip.passengers.map(async (passenger) => {
+        const user = await this.#users.findById(passenger.userId);
+        return { ...passenger, name: user?.name ?? '', address: user?.address ?? '' };
+      }),
+    );
   }
 }

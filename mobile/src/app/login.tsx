@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
 import { errorMessage } from '../api/client';
 import { useSession } from '../session/session-context';
+import { InstallAppButton } from '../ui/install-app-button';
 import { Logo } from '../ui/logo';
 import { PrimaryButton } from '../ui/primary-button';
 import { ScreenLayout } from '../ui/screen-layout';
@@ -79,6 +80,7 @@ export default function LoginScreen() {
             {error}
           </Text>
         )}
+        <InstallAppButton />
       </ScreenLayout>
     </KeyboardAvoidingView>
   );
