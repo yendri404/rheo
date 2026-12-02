@@ -1,4 +1,4 @@
-import webpush, { type PushSubscription } from 'web-push';
+import { sendNotification, setVapidDetails, type PushSubscription } from 'web-push';
 import type { TripNotifier } from '../../trips/ports.ts';
 import { ExpoPushNotifier } from '../expo/expo-push-notifier.ts';
 
@@ -31,7 +31,7 @@ export class MultiPushNotifier implements TripNotifier {
     this.#expo = new ExpoPushNotifier({ accessToken: options.expoAccessToken });
     this.#onWebPushError = options.onWebPushError ?? (() => {});
     if (options.vapidPublicKey && options.vapidPrivateKey) {
-      webpush.setVapidDetails(options.vapidSubject ?? 'mailto:admin@rheo.app', options.vapidPublicKey, options.vapidPrivateKey);
+      setVapidDetails(options.vapidSubject ?? 'mailto:admin@rheo.app', options.vapidPublicKey, options.vapidPrivateKey);
       this.#webPushEnabled = true;
     } else {
       this.#webPushEnabled = false;
@@ -65,7 +65,7 @@ export class MultiPushNotifier implements TripNotifier {
       const body = JSON.stringify(payload);
       for (const subscription of webSubscriptions) {
         tasks.push(
-          webpush.sendNotification(subscription, body).catch((error) => {
+          sendNotification(subscription, body).catch((error) => {
             // 404/410 means the browser revoked or expired the subscription; ignore cleanly.
             const status = (error as { statusCode?: number })?.statusCode;
             if (status !== 404 && status !== 410) this.#onWebPushError(error);
