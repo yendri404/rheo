@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor } from './framing.ts';
+import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor, framingForMany } from './framing.ts';
 
 const driver = { lat: 10.5061, lng: -66.9146 };
 /** A point `meters` north-east of `from` (1 degree of latitude is ~111.32 km; Caracas is near the equator). */
@@ -25,6 +25,34 @@ describe('framingFor', () => {
     const self = away(10);
     assert.deepEqual(framingFor(driver, self), {
       center: [(driver.lng + self.lng) / 2, (driver.lat + self.lat) / 2],
+      zoom: CLOSE_UP_ZOOM,
+    });
+  });
+});
+
+describe('framingForMany', () => {
+  it('returns null when no positions are known', () => {
+    assert.equal(framingForMany(null, []), null);
+  });
+
+  it('centers on a single known position', () => {
+    assert.deepEqual(framingForMany(driver, []), { center: [driver.lng, driver.lat], zoom: DRIVER_ZOOM });
+    const p1 = away(300);
+    assert.deepEqual(framingForMany(null, [p1]), { center: [p1.lng, p1.lat], zoom: DRIVER_ZOOM });
+  });
+
+  it('fits bounds covering driver and all waiting passengers', () => {
+    const p1 = away(500);
+    const p2 = { lat: driver.lat - 0.01, lng: driver.lng + 0.005 };
+    assert.deepEqual(framingForMany(driver, [p1, p2]), {
+      bounds: [driver.lng, p2.lat, p2.lng, p1.lat],
+    });
+  });
+
+  it('caps zoom at CLOSE_UP_ZOOM when everyone is within close range', () => {
+    const p1 = away(10);
+    assert.deepEqual(framingForMany(driver, [p1]), {
+      center: [(driver.lng + p1.lng) / 2, (driver.lat + p1.lat) / 2],
       zoom: CLOSE_UP_ZOOM,
     });
   });

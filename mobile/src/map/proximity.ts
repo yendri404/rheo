@@ -6,6 +6,8 @@ export type LatLng = { lat: number; lng: number };
 export const NEAR_METERS = 200;
 /** Only counts as far again beyond this, so GPS jitter around 200 m does not flicker the border. */
 export const FAR_METERS = 250;
+/** Distance at which the driver automatically confirms a waiting passenger as picked up. */
+export const AUTO_PICKUP_METERS = 10;
 
 const EARTH_RADIUS_METERS = 6_371_008.8;
 
@@ -33,4 +35,50 @@ export function nextProximity(state: ProximityState, distance: number | null): {
   const notify = near && !state.notified;
   const next = { near, notified: state.notified || notify };
   return { state: next.near === state.near && next.notified === state.notified ? state : next, notify };
+}
+
+/**
+ * Returns the userIds of unconfirmed passengers who have a known GPS position within
+ * `thresholdMeters` of the driver and are not already being confirmed.
+ */
+export function passengersToAutoConfirm(
+  driver: LatLng | null,
+  passengers: ReadonlyArray<{ userId: string; confirmed: boolean }>,
+  locations: Readonly<Record<string, LatLng | undefined>>,
+  inFlight: ReadonlySet<string>,
+  thresholdMeters = AUTO_PICKUP_METERS,
+): string[] {
+  if (!driver) return [];
+  const due: string[] = [];
+  for (const passenger of passengers) {
+    if (passenger.confirmed || inFlight.has(passenger.userId)) continue;
+    const position = locations[passenger.userId];
+    if (!position) continue;
+    if (distanceMeters(driver, position) <= thresholdMeters) due.push(passenger.userId);
+  }
+  return due;
+}
+
+/** Finds the closest passenger to `driver`, or null if driver or passengers are unavailable. */
+export function nearestPassenger<T extends LatLng>(
+  driver: LatLng | null,
+  passengers: ReadonlyArray<T>,
+): { passenger: T; distanceMeters: number } | null {
+  if (!driver || passengers.length === 0) return null;
+  let best: T | null = null;
+  let bestDistance = Infinity;
+  for (const passenger of passengers) {
+    const dist = distanceMeters(driver, passenger);
+    if (dist < bestDistance) {
+      bestDistance = dist;
+      best = passenger;
+    }
+  }
+  return best ? { passenger: best, distanceMeters: bestDistance } : null;
+}
+
+/** Human-readable short distance for driving UI (e.g. "85 m" or "1.4 km"). */
+export function formatDistance(meters: number): string {
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
 }

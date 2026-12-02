@@ -324,3 +324,61 @@ describe('driver location relay', () => {
     expect(ws.closed()).toBe(4401);
   });
 });
+
+describe('passenger location relay', () => {
+  it('relays waiting passenger positions to the trip driver and replays them on reconnect', async () => {
+    const { login, post, connect } = await setup();
+    const driver = await login('driver@test.dev');
+    const ana = await login('ana@test.dev');
+    const beto = await login('beto@test.dev');
+    const started = await post('/trips', driver);
+    const tripId = started.json().activeTrip.id;
+    await post('/trips/current/passengers', ana);
+    await post('/trips/current/passengers', beto);
+
+    const driverWs = await connect(driver);
+    const anaWs = await connect(ana);
+    const betoWs = await connect(beto);
+
+    send(anaWs.socket, { type: 'passenger-position', lat: 10.501, lng: -66.911 });
+    send(betoWs.socket, { type: 'passenger-position', lat: 10.502, lng: -66.912 });
+    await settle();
+
+    expect(driverWs.messages).toHaveLength(2);
+    expect(driverWs.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'passenger-position', tripId, lat: 10.501, lng: -66.911 }),
+        expect.objectContaining({ type: 'passenger-position', tripId, lat: 10.502, lng: -66.912 }),
+      ]),
+    );
+    // Other passengers never receive another passenger's location.
+    expect(anaWs.messages).toEqual([]);
+    expect(betoWs.messages).toEqual([]);
+
+    // Reconnecting driver receives the latest waiting passenger positions right away.
+    const lateDriverWs = await connect(driver);
+    expect(lateDriverWs.messages).toHaveLength(2);
+
+    for (const ws of [driverWs, lateDriverWs, anaWs, betoWs]) ws.socket.terminate();
+  });
+
+  it('stops relaying a passenger position once the passenger is confirmed', async () => {
+    const { login, post, connect } = await setup();
+    const driver = await login('driver@test.dev');
+    const ana = await login('ana@test.dev');
+    const anaId = JSON.parse(Buffer.from(ana.split('.')[1]!, 'base64url').toString()).sub as string;
+    const started = await post('/trips', driver);
+    expect(started.statusCode).toBe(201);
+    await post('/trips/current/passengers', ana);
+
+    const driverWs = await connect(driver);
+    const anaWs = await connect(ana);
+
+    await post(`/trips/current/passengers/${anaId}/confirm`, driver);
+    send(anaWs.socket, { type: 'passenger-position', lat: 10.503, lng: -66.913 });
+    await settle();
+
+    expect(driverWs.messages).toEqual([]);
+    for (const ws of [driverWs, anaWs]) ws.socket.terminate();
+  });
+});

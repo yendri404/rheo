@@ -5,6 +5,7 @@ import { loadApiUrl } from '../api/api-url';
 import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
 import { colors } from '../ui/theme';
+import { publishLocalDriverPosition } from './driver-position-store';
 import { GPS_INTERVAL_MS, shouldReport, shouldStopTracking, toPositionReport, type SentReport } from './position-report';
 
 /**
@@ -61,6 +62,7 @@ function serial<T>(step: () => Promise<T>): Promise<T> {
 async function sendPosition(coords: Location.LocationObjectCoords): Promise<void> {
   const now = Date.now();
   const next = { lat: coords.latitude, lng: coords.longitude };
+  publishLocalDriverPosition(next);
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };
   const sentDuring = generation;
@@ -118,6 +120,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
 
 export function stopDriverTracking(): Promise<void> {
   return serial(async () => {
+    publishLocalDriverPosition(null);
     foregroundWatch?.remove();
     foregroundWatch = null;
     if (await Location.hasStartedLocationUpdatesAsync(TASK_NAME).catch(() => false)) {
