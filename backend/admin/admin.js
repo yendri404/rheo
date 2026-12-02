@@ -331,7 +331,10 @@
       const members = state.users.filter((user) => user.companies.some((candidate) => candidate.id === company.id));
       const drivers = members.filter((user) => user.role === 'driver').length;
       const row = document.createElement('tr');
-      const routes = cell(company.routes.map((route) => route.name).join(' → ') || 'Sin rutas', 'Rutas');
+      const routes = cell(
+        company.routes.map((route) => (route.opensAt ? `${route.name} (${route.opensAt})` : route.name)).join(' → ') || 'Sin rutas',
+        'Rutas',
+      );
       if (company.routes.length === 0) routes.className = 'warning';
       row.append(
         cell(company.name, 'Empresa'),
@@ -518,6 +521,13 @@
     for (const [value, label] of Object.entries(KIND_LABELS)) kind.add(new Option(label, value));
     kind.value = route?.kind ?? 'pickup';
 
+    const opensAt = document.createElement('input');
+    opensAt.type = 'time';
+    opensAt.className = 'route-opens-at';
+    opensAt.value = route?.opensAt ?? '';
+    opensAt.title = 'Hora de apertura para confirmar asistencia (opcional)';
+    opensAt.setAttribute('aria-label', 'Hora de apertura (opcional)');
+
     const move = (offset) => () => {
       const sibling = offset < 0 ? item.previousElementSibling : item.nextElementSibling;
       if (!sibling) return;
@@ -535,7 +545,7 @@
         syncRouteRows();
       }),
     );
-    item.append(name, kind, controls);
+    item.append(name, kind, opensAt, controls);
     return item;
   }
 
@@ -572,6 +582,7 @@
       ...(row.dataset.routeId ? { id: row.dataset.routeId } : {}),
       name: row.querySelector('.route-name').value.trim(),
       kind: row.querySelector('.route-kind').value,
+      opensAt: row.querySelector('.route-opens-at').value || null,
     }));
   }
 

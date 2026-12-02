@@ -228,6 +228,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         tripService,
         // A changed or deleted user reconnects, so they stop watching companies they no longer belong to.
         onUserChanged: (userId) => hub.disconnectUser(userId),
+        onCompanyChanged: (companyId) => {
+          tripService.publishState(companyId).catch(() => {});
+        },
       }),
     });
   }

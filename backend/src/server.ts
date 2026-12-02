@@ -7,6 +7,7 @@ import { PostgresUserRepository } from './infrastructure/postgres/postgres-user-
 import { MultiPushNotifier } from './infrastructure/push/multi-push-notifier.ts';
 import { WsHub } from './infrastructure/realtime/ws-hub.ts';
 import { DailyReminderScheduler } from './notifications/daily-reminder.ts';
+import { RouteOpenScheduler } from './trips/route-open-scheduler.ts';
 import { TripService } from './trips/trip-service.ts';
 import { AuthService } from './users/auth-service.ts';
 
@@ -27,6 +28,16 @@ const notifier = new MultiPushNotifier({
   onWebPushError: (error) => app.log.error({ err: error }, 'Web push notification failed'),
 });
 
+const tripService = new TripService({
+  trips: new PostgresTripRepository(sql),
+  users,
+  companies,
+  events: hub,
+  notifier,
+  timeZone: config.REMINDER_TIMEZONE,
+  onBackgroundError: (error) => app.log.error({ err: error }, 'Push notification failed'),
+});
+
 const app = await buildApp({
   users,
   companies,
@@ -37,14 +48,7 @@ const app = await buildApp({
   trustProxy: config.TRUST_PROXY,
   vapidPublicKey: config.VAPID_PUBLIC_KEY,
   logger: true,
-  tripService: new TripService({
-    trips: new PostgresTripRepository(sql),
-    users,
-    companies,
-    events: hub,
-    notifier,
-    onBackgroundError: (error) => app.log.error({ err: error }, 'Push notification failed'),
-  }),
+  tripService,
 });
 
 const reminder = new DailyReminderScheduler({
@@ -56,9 +60,18 @@ const reminder = new DailyReminderScheduler({
 });
 if (config.REMINDER_ENABLED) reminder.start();
 
+const routeOpenScheduler = new RouteOpenScheduler({
+  companies,
+  tripService,
+  timeZone: config.REMINDER_TIMEZONE,
+  onError: (error) => app.log.error({ err: error }, 'Route open publish failed'),
+});
+routeOpenScheduler.start();
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     reminder.close();
+    routeOpenScheduler.close();
     await app.close();
     await sql.end({ timeout: 5 });
     process.exit(0);

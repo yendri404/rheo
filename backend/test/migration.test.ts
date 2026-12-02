@@ -80,10 +80,10 @@ describe.skipIf(!databaseUrl)('schema migration (set TEST_DATABASE_URL to run)',
     expect(all).toHaveLength(1);
     const eureka = all[0]!;
     expect(eureka.name).toBe('Eureka');
-    expect(eureka.routes.map((route) => [route.name, route.kind])).toEqual([
-      ['Mañana', 'pickup'],
-      ['Norte', 'dropoff'],
-      ['Sur', 'dropoff'],
+    expect(eureka.routes.map((route) => [route.name, route.kind, route.opensAt])).toEqual([
+      ['Mañana', 'pickup', '06:00'],
+      ['Norte', 'dropoff', '16:45'],
+      ['Sur', 'dropoff', '17:35'],
     ]);
 
     const membership = [{ id: eureka.id, name: 'Eureka' }];

@@ -436,6 +436,11 @@ dialog.wide {
   width: auto;
 }
 
+.route-opens-at {
+  flex: 0 1 130px;
+  width: auto;
+}
+
 .route-controls {
   display: flex;
   gap: 4px;

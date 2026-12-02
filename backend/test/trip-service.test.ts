@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { nextRoute, type Route } from '../src/companies/company.ts';
 import { TripService } from '../src/trips/trip-service.ts';
+import { viewFor } from '../src/trips/views.ts';
 import { flush, RecordingEvents, RecordingNotifier, setup, world } from './support.ts';
 
 describe('route rotation', () => {
   const routes: Route[] = [
-    { id: 'a', name: 'Mañana', kind: 'pickup' },
-    { id: 'b', name: 'Norte', kind: 'dropoff' },
-    { id: 'c', name: 'Sur', kind: 'dropoff' },
+    { id: 'a', name: 'Mañana', kind: 'pickup', opensAt: null },
+    { id: 'b', name: 'Norte', kind: 'dropoff', opensAt: null },
+    { id: 'c', name: 'Sur', kind: 'dropoff', opensAt: null },
   ];
 
   it('rotates through the company routes in order and starts at the first one', () => {
@@ -290,5 +291,88 @@ describe('TripService', () => {
       [2, 'Ana'],
     ]);
     await expect(service.reportForDriver(carla, tripId)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('lets passengers pre-confirm and cancel once a route opens, without sending notifications until the driver starts', async () => {
+    const { trips, users, companies, driver, ana, beto, eureka } = await world();
+    const [manana, norte, sur] = eureka.routes;
+    await companies.update(eureka.id, {
+      routes: [
+        { id: manana!.id, name: 'Mañana', kind: 'pickup', opensAt: '06:00' },
+        { id: norte!.id, name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+        { id: sur!.id, name: 'Sur', kind: 'dropoff', opensAt: '17:35' },
+      ],
+    });
+    await users.setPushToken(ana.id, 'ExponentPushToken[ana]');
+    await users.setPushToken(beto.id, 'ExponentPushToken[beto]');
+
+    let currentNow = new Date('2026-12-02T09:59:00Z'); // 05:59 America/Caracas
+    const events = new RecordingEvents();
+    const notifier = new RecordingNotifier();
+    const service = new TripService({
+      trips,
+      users,
+      companies,
+      events,
+      notifier,
+      timeZone: 'America/Caracas',
+      now: () => currentNow,
+    });
+
+    // Before 06:00, no route is open for pre-opt-in.
+    expect((await service.state(eureka.id)).openRoute).toBeNull();
+    await expect(service.join(ana, eureka.id)).rejects.toMatchObject({ code: 'NO_ACTIVE_TRIP' });
+
+    // At 06:00, Mañana opens with no push notifications.
+    currentNow = new Date('2026-12-02T10:00:00Z');
+    const anaJoinedAt = currentNow;
+    const preJoined = await service.join(ana, eureka.id);
+    await service.join(beto, eureka.id);
+    currentNow = new Date('2026-12-02T10:05:00Z');
+    const afterLeave = await service.leave(beto, eureka.id);
+    await flush();
+
+    expect(preJoined.activeTrip).toBeNull();
+    expect(afterLeave.openRoute?.route.id).toBe(manana!.id);
+    expect(afterLeave.openRoute?.passengers.map((p) => p.userId)).toEqual([ana.id]);
+    expect(notifier.calls).toEqual([]);
+
+    // Views expose pre-confirmed passengers to the driver, but never to another passenger.
+    const driverView = viewFor(afterLeave, driver);
+    const betoView = viewFor(afterLeave, beto);
+    expect(driverView.role === 'driver' && driverView.openRoute?.passengers).toEqual([
+      { userId: ana.id, name: 'Ana', address: 'Calle 1' },
+    ]);
+    expect(betoView.role === 'passenger' && betoView.openRoute).toEqual({
+      routeId: manana!.id,
+      route: { name: 'Mañana', kind: 'pickup', opensAt: '06:00' },
+      joined: false,
+    });
+
+    // Driver starts the trip at 06:20: Ana is transferred with her 06:00 joinedAt and push notification fires ONLY now.
+    currentNow = new Date('2026-12-02T10:20:00Z');
+    const started = await service.start(driver, eureka.id);
+    await flush();
+
+    expect(started.openRoute).toBeNull();
+    expect(started.activeTrip?.passengers).toEqual([
+      { userId: ana.id, name: 'Ana', address: 'Calle 1', joinedAt: anaJoinedAt, confirmedAt: null },
+    ]);
+    expect(notifier.calls).toEqual([
+      { route: 'Mañana', tokens: ['ExponentPushToken[ana]', 'ExponentPushToken[beto]'] },
+    ]);
+
+    // Finish Mañana: it must not re-open today.
+    await service.confirmStop(driver, eureka.id, ana.id);
+    const finished = await service.finish(driver, eureka.id);
+    expect(finished.openRoute).toBeNull();
+
+    // At 16:45, Norte opens. If driver starts Sur instead, Norte's pre-signups stay separate and are NOT stolen.
+    currentNow = new Date('2026-12-02T20:45:00Z');
+    await service.join(beto, eureka.id);
+    const startedSur = await service.start(driver, eureka.id, sur!.id);
+    expect(startedSur.activeTrip?.route.name).toBe('Sur');
+    expect(startedSur.activeTrip?.passengers).toEqual([]);
+    expect(startedSur.signupsByRoute[norte!.id]?.map((p) => p.userId)).toEqual([beto.id]);
   });
 });

@@ -32,7 +32,7 @@ if (databaseUrl) {
     async () => {
       sql ??= connect(databaseUrl);
       await migrate(sql);
-      await sql`TRUNCATE trip_passengers, trips, user_companies, routes, companies, users`;
+      await sql`TRUNCATE route_signups, trip_passengers, trips, user_companies, routes, companies, users`;
       return {
         users: new PostgresUserRepository(sql),
         trips: new PostgresTripRepository(sql),
@@ -243,7 +243,7 @@ describe.each(factories)('repository contract: %s', (_name, factory) => {
 
     expect(updated!.routes.map((route) => route.name)).toEqual(['Sur', 'Tarde', 'Madrugada', 'Ajena']);
     expect(updated!.routes[0]!.id).toBe(sur.id);
-    expect(updated!.routes[2]).toEqual({ id: manana.id, name: 'Madrugada', kind: 'pickup' });
+    expect(updated!.routes[2]).toEqual({ id: manana.id, name: 'Madrugada', kind: 'pickup', opensAt: null });
     // The id of another company's route is not adopted, and that route is untouched.
     expect(updated!.routes[3]!.id).not.toBe(acme.routes[0]!.id);
     expect((await companies.findById(acme.id))!.routes).toEqual(acme.routes);
@@ -378,5 +378,48 @@ describe.each(factories)('repository contract: %s', (_name, factory) => {
         expect(finished).toBe('finished');
       }
     }
+  });
+
+  it('stores opensAt on routes and manages pre-start route signups with atomic transfer on start', async () => {
+    const ana = await passenger('ana');
+    const beto = await passenger('beto');
+    const updated = await companies.update(eureka.id, {
+      routes: [
+        { id: manana.id, name: 'Mañana', kind: 'pickup', opensAt: '06:00' },
+        { id: norte.id, name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+        { id: sur.id, name: 'Sur', kind: 'dropoff', opensAt: '17:35' },
+      ],
+    });
+    expect(updated!.routes.map((r) => r.opensAt)).toEqual(['06:00', '16:45', '17:35']);
+
+    const serviceDate = '2026-11-19';
+    expect(await trips.addRouteSignup(eureka.id, manana.id, serviceDate, ana.id, T0)).toBe('added');
+    expect(await trips.addRouteSignup(eureka.id, manana.id, serviceDate, ana.id, T1)).toBe('added');
+    expect(await trips.addRouteSignup(eureka.id, manana.id, serviceDate, beto.id, T1)).toBe('added');
+    expect(await trips.addRouteSignup(eureka.id, norte.id, serviceDate, ana.id, T1)).toBe('added');
+
+    expect((await trips.listRouteSignups(eureka.id, serviceDate)).map((s) => [s.routeId, s.userId, s.joinedAt])).toEqual([
+      [manana.id, ana.id, T0],
+      [norte.id, ana.id, T1],
+      [manana.id, beto.id, T1],
+    ]);
+
+    expect(await trips.removeRouteSignup(eureka.id, manana.id, serviceDate, beto.id)).toBe('removed');
+    expect(await trips.removeRouteSignup(eureka.id, manana.id, serviceDate, beto.id)).toBe('not_signed_up');
+
+    // Starting Mañana transfers Ana with her original joinedAt, clears Mañana's signups, and leaves Norte's intact.
+    await trips.start({ companyId: eureka.id, route: updated!.routes[0]!, driverId, at: T1, serviceDate });
+    const active = await trips.findActive(eureka.id);
+    expect(active!.passengers).toEqual([
+      { userId: ana.id, name: 'ana', address: 'ana street', joinedAt: T0, confirmedAt: null },
+    ]);
+    expect(await trips.startedRouteIdsOnDate(eureka.id, serviceDate, 'America/Caracas')).toEqual([manana.id]);
+    expect(await trips.listRouteSignups(eureka.id, serviceDate)).toEqual([
+      { routeId: norte.id, userId: ana.id, name: 'ana', address: 'ana street', joinedAt: T1 },
+    ]);
+
+    // While a trip is active, pre-start signup mutations signal trip_active.
+    expect(await trips.addRouteSignup(eureka.id, norte.id, serviceDate, beto.id, T1)).toBe('trip_active');
+    expect(await trips.removeRouteSignup(eureka.id, norte.id, serviceDate, ana.id)).toBe('trip_active');
   });
 });

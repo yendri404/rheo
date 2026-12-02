@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { RouteOption } from '../api/types';
+import { formatTime12h } from './format-time';
 import { colors, fonts, radius } from './theme';
 
 type Props = {
@@ -30,6 +31,11 @@ export function RouteSelect({ routes, selected, onSelect }: Props) {
         {selected.name}
       </Text>
       <Text style={styles.kind}>{kindLabel}</Text>
+      {selected.confirmedPassengers.length > 0 && (
+        <View style={styles.countBadge}>
+          <Text style={styles.countBadgeText}>{selected.confirmedPassengers.length} conf.</Text>
+        </View>
+      )}
     </>
   );
 
@@ -81,7 +87,15 @@ export function RouteSelect({ routes, selected, onSelect }: Props) {
                       </Text>
                       <Text style={[styles.optionKind, active && styles.optionLabelActive]}>
                         {route.kind === 'pickup' ? 'Recogida' : 'Destino'}
+                        {route.opensAt ? ` · ${formatTime12h(route.opensAt)}` : ''}
                       </Text>
+                      {route.confirmedPassengers.length > 0 && (
+                        <View style={[styles.countBadge, active && styles.countBadgeOnDark]}>
+                          <Text style={[styles.countBadgeText, active && styles.countBadgeTextOnDark]}>
+                            {route.confirmedPassengers.length} conf.
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     {active && <Ionicons name="checkmark" size={18} color={colors.background} />}
                   </Pressable>
@@ -115,6 +129,15 @@ const styles = StyleSheet.create({
   },
   label: { fontFamily: fonts.bold, color: colors.dark, fontSize: 15, flexShrink: 1 },
   kind: { fontFamily: fonts.regular, color: colors.disabledText, fontSize: 12 },
+  countBadge: {
+    backgroundColor: colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  countBadgeOnDark: { backgroundColor: colors.background },
+  countBadgeText: { fontFamily: fonts.bold, fontSize: 11, color: colors.background },
+  countBadgeTextOnDark: { color: colors.dark },
   pressed: { opacity: 0.8 },
   backdrop: { flex: 1, backgroundColor: 'rgba(34, 57, 58, 0.55)', justifyContent: 'center', padding: 24 },
   card: { backgroundColor: colors.background, borderRadius: radius.sheet, padding: 24, width: '100%', maxWidth: 420, alignSelf: 'center' },

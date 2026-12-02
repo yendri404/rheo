@@ -14,6 +14,7 @@ import { useOwnLocation } from '../realtime/use-own-location';
 import { useTripState } from '../realtime/use-trip-state';
 import { useAuthenticated, useSession } from '../session/session-context';
 import { InstallAppButton } from '../ui/install-app-button';
+import { formatTime12h } from '../ui/format-time';
 import { motion } from '../ui/motion';
 import { PrimaryButton } from '../ui/primary-button';
 import { Greeting } from '../ui/greeting';
@@ -58,7 +59,9 @@ function PassengerScreen() {
   }
 
   const trip = state?.activeTrip ?? null;
-  const joined = trip?.joined ?? false;
+  const open = trip ? null : (state?.openRoute ?? null);
+  const canJoin = trip !== null || open !== null;
+  const joined = trip ? trip.joined : (open?.joined ?? false);
   const pickedUp = trip?.confirmed ?? false;
   // The map and both location feeds only matter while waiting to be picked up. Once on board the
   // driver socket and GPS are closed to save mobile data and battery. The passenger's position stays on the device.
@@ -72,26 +75,32 @@ function PassengerScreen() {
     trip?.id ?? null,
   );
 
-  const route = trip?.route ?? state?.nextRoute ?? null;
+  const route = trip?.route ?? open?.route ?? state?.nextRoute ?? null;
 
   const status = unavailable
     ? 'Tu cuenta todavía no está asignada a una empresa. Avísale al administrador.'
     : !state
       ? 'Cargando…'
-      : !trip
-        ? 'Te avisaremos cuando el chofer inicie la ruta.'
-        : pickedUp
-          ? 'El chofer confirmó tu parada. ¡Buen viaje!'
-          : joined && proximity.near
-            ? '¡El chofer está a menos de 200 m!'
-            : joined
-              ? 'El chofer ya te ve en su lista.'
-              : 'Si no vas a usar el transporte, no necesitas hacer nada.';
+      : open && joined
+        ? 'Asistencia confirmada. Te avisaremos cuando el chofer inicie la ruta.'
+        : open
+          ? 'Ya puedes confirmar tu asistencia. Te avisaremos cuando el chofer inicie la ruta.'
+          : !trip
+            ? route?.opensAt
+              ? `Podrás confirmar desde las ${formatTime12h(route.opensAt)}. Te avisaremos cuando el chofer inicie la ruta.`
+              : 'Te avisaremos cuando el chofer inicie la ruta.'
+            : pickedUp
+              ? 'El chofer confirmó tu parada. ¡Buen viaje!'
+              : joined && proximity.near
+                ? '¡El chofer está a menos de 200 m!'
+                : joined
+                  ? 'El chofer ya te ve en su lista.'
+                  : 'Si no vas a usar el transporte, no necesitas hacer nada.';
 
   return (
     <ScreenLayout
       // A started or finished trip replays the entrance animation while the app is open.
-      contentKey={!state ? 'loading' : (trip?.id ?? 'idle')}
+      contentKey={!state ? 'loading' : (trip?.id ?? (open ? `open-${open.routeId}` : 'idle'))}
       // Without the map the sheet hugs its content, leaving the (dotted) green area as the focus.
       sheet={waitingForPickup ? 'fill' : 'content'}
       headerAlign="bottom"
@@ -119,7 +128,7 @@ function PassengerScreen() {
                   .catch(() => {});
                 run('join', api.joinTrip);
               }}
-              disabled={!trip || joined}
+              disabled={!canJoin || joined}
               loading={busy === 'join'}
             />
             {joined && !pickedUp && (
@@ -149,12 +158,12 @@ function PassengerScreen() {
       ) : (
         <View>
           <Text style={styles.caption}>
-            {trip ? 'Ruta en curso:' : route ? 'Próxima ruta:' : 'Tu empresa todavía no tiene rutas.'}
+            {trip ? 'Ruta en curso:' : open ? 'Ruta abierta:' : route ? 'Próxima ruta:' : 'Tu empresa todavía no tiene rutas.'}
           </Text>
           <View style={styles.banner}>
             <RouteBanner
               label={route?.name ?? '—'}
-              highlighted={!!trip && !joined}
+              highlighted={canJoin && !joined}
               // Center stage unless the map is showing; then it shrinks to leave room for it.
               size={waitingForPickup ? 'compact' : 'large'}
             />

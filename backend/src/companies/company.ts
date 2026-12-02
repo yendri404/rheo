@@ -3,7 +3,7 @@ import { AppError } from '../shared/app-error.ts';
 /** `pickup` routes collect passengers and share the driver's live position; `dropoff` routes take them home. */
 export type RouteKind = 'pickup' | 'dropoff';
 
-export type Route = { id: string; name: string; kind: RouteKind };
+export type Route = { id: string; name: string; kind: RouteKind; opensAt: string | null };
 
 export type Company = { id: string; name: string };
 
@@ -11,7 +11,7 @@ export type Company = { id: string; name: string };
 export type CompanyWithRoutes = Company & { routes: Route[] };
 
 /** A route without `id` (or with an id the company does not own) is created. */
-export type RouteInput = { id?: string; name: string; kind: RouteKind };
+export type RouteInput = { id?: string; name: string; kind: RouteKind; opensAt?: string | null };
 
 export type CompanyChanges = { name?: string; routes?: RouteInput[] };
 

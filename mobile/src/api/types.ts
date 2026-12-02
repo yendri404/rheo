@@ -3,9 +3,29 @@ export type Role = 'driver' | 'passenger';
 
 /** `pickup` routes collect passengers and show the driver on a map; `dropoff` routes take them home. */
 export type RouteKind = 'pickup' | 'dropoff';
-export type Route = { name: string; kind: RouteKind };
+export type Route = { name: string; kind: RouteKind; opensAt?: string | null };
+export type ScheduledRoute = { name: string; kind: RouteKind; opensAt: string | null };
+export type PreConfirmedPassenger = { userId: string; name: string; address: string };
 /** Route with its id, returned only to the driver so they can select which one to run. */
-export type RouteOption = { id: string; name: string; kind: RouteKind };
+export type RouteOption = {
+  id: string;
+  name: string;
+  kind: RouteKind;
+  opensAt: string | null;
+  confirmedPassengers: PreConfirmedPassenger[];
+};
+
+export type OpenRouteDriver = {
+  routeId: string;
+  route: ScheduledRoute;
+  passengers: PreConfirmedPassenger[];
+};
+
+export type OpenRoutePassenger = {
+  routeId: string;
+  route: ScheduledRoute;
+  joined: boolean;
+};
 
 export type Company = { id: string; name: string };
 
@@ -39,11 +59,19 @@ export type PassengerTrip = {
 };
 
 /** `nextRoute` is null while the company has no routes. */
-export type DriverState = { role: 'driver'; companyId: string; nextRoute: Route | null; routes: RouteOption[]; activeTrip: DriverTrip | null };
+export type DriverState = {
+  role: 'driver';
+  companyId: string;
+  nextRoute: ScheduledRoute | null;
+  openRoute: OpenRouteDriver | null;
+  routes: RouteOption[];
+  activeTrip: DriverTrip | null;
+};
 export type PassengerState = {
   role: 'passenger';
   companyId: string;
-  nextRoute: Route | null;
+  nextRoute: ScheduledRoute | null;
+  openRoute: OpenRoutePassenger | null;
   activeTrip: PassengerTrip | null;
 };
 export type TripStateView = DriverState | PassengerState;

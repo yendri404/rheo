@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
-import type { Company, DriverPassenger, DriverState, DriverTrip, Route, RouteOption, TripReport } from '../api/types';
+import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption, TripReport } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
 import { useLocalDriverPosition } from '../location/driver-position-store';
 import { useDriverTracking } from '../location/use-driver-tracking';
@@ -16,6 +16,7 @@ import { useAuthenticated, useSession } from '../session/session-context';
 import { Checkmark } from '../ui/checkmark';
 import { CompanySelect } from '../ui/company-select';
 import { useConfirm } from '../ui/confirm-dialog';
+import { formatTime12h } from '../ui/format-time';
 import { Greeting } from '../ui/greeting';
 import { motion } from '../ui/motion';
 import { PassengerRow } from '../ui/passenger-row';
@@ -137,10 +138,14 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
 
   const { confirm, dialog } = useConfirm();
 
-  async function startTrip(route: Route, routeId?: string) {
+  async function startTrip(route: RouteOption, routeId?: string) {
+    const count = route.confirmedPassengers.length;
     const ok = await confirm({
       title: `¿Empezar la ruta ${route.name}?`,
-      message: `Todos los pasajeros de ${company.name} recibirán una notificación y podrán anotarse.`,
+      message: `Todos los pasajeros de ${company.name} recibirán una notificación de que iniciaste el recorrido.`,
+      ...(count > 0
+        ? { details: [`${count} ${count === 1 ? 'pasajero ya confirmado' : 'pasajeros ya confirmados'}`] }
+        : {}),
       confirmLabel: 'Empezar',
     });
     if (ok) {
@@ -292,9 +297,10 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const nextRoute = state.nextRoute;
   const allRoutes = state.routes;
 
-  // Resolve which route is actually selected: the driver's override if set and still valid, else the cyclic next.
+  // Resolve which route is actually selected: the driver's override if set and still valid, else the open route, else the cyclic next.
   const selectedRoute: RouteOption | null =
     (selectedRouteId ? allRoutes.find((r) => r.id === selectedRouteId) : null) ??
+    (state.openRoute ? allRoutes.find((r) => r.id === state.openRoute!.routeId) : null) ??
     (nextRoute && allRoutes.find((r) => r.name === nextRoute.name && r.kind === nextRoute.kind)) ??
     allRoutes[0] ??
     null;
@@ -322,11 +328,32 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       >
         <Text style={styles.caption}>{selectedRoute ? 'Ruta a ejecutar:' : `${company.name} todavía no tiene rutas.`}</Text>
         {selectedRoute && (
-          <RouteSelect
-            routes={allRoutes}
-            selected={selectedRoute}
-            onSelect={(r) => setSelectedRouteId(r.id)}
-          />
+          <>
+            <RouteSelect
+              routes={allRoutes}
+              selected={selectedRoute}
+              onSelect={(r) => setSelectedRouteId(r.id)}
+            />
+            {selectedRoute.confirmedPassengers.length > 0 ? (
+              <View style={styles.preConfirmed}>
+                <Text style={styles.preConfirmedTitle}>
+                  Confirmados ({selectedRoute.confirmedPassengers.length})
+                </Text>
+                {selectedRoute.confirmedPassengers.map((p) => (
+                  <View key={p.userId} style={styles.preConfirmedRow}>
+                    <Text style={styles.preConfirmedName} numberOfLines={1}>{p.name}</Text>
+                    <Text style={styles.preConfirmedAddress} numberOfLines={1}>{p.address || 'Sin dirección'}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : state.openRoute?.routeId === selectedRoute.id ? (
+              <Text style={styles.preConfirmedEmpty}>Ruta abierta · Ningún pasajero confirmado todavía.</Text>
+            ) : selectedRoute.opensAt ? (
+              <Text style={styles.preConfirmedEmpty}>
+                Se abre para pasajeros a las {formatTime12h(selectedRoute.opensAt)}.
+              </Text>
+            ) : null}
+          </>
         )}
         {!selectedRoute && (
           <Text style={styles.nextRoute} numberOfLines={1} adjustsFontSizeToFit>{'—'}</Text>
@@ -418,6 +445,20 @@ const styles = StyleSheet.create({
   // Translucency lives in the color: the entering animation owns opacity.
   headerStatus: { fontFamily: fonts.regular, fontSize: 15, color: 'rgba(234, 240, 241, 0.85)', marginTop: 6 },
   caption: { fontFamily: fonts.regular, fontSize: 18, color: colors.dark, marginTop: 16 },
+  preConfirmed: { marginTop: 16, gap: 6 },
+  preConfirmedTitle: { fontFamily: fonts.bold, fontSize: 13, color: colors.primary },
+  preConfirmedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.disabled,
+  },
+  preConfirmedName: { fontFamily: fonts.bold, fontSize: 14, color: colors.dark, flex: 1 },
+  preConfirmedAddress: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, flex: 1, textAlign: 'right' },
+  preConfirmedEmpty: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText, marginTop: 14 },
   // Generous bottom space mirrors the mockup's proportions (sheet ~half the screen).
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },

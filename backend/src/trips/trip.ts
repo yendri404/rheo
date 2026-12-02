@@ -8,6 +8,15 @@ export type TripPassenger = {
   confirmedAt: Date | null;
 };
 
+/** Passenger who confirmed attendance for a route before the driver started the trip. */
+export type RouteSignup = {
+  routeId: string;
+  userId: string;
+  name: string;
+  address: string;
+  joinedAt: Date;
+};
+
 /** A trip that is currently running. Finished trips only matter for route rotation. */
 export type ActiveTrip = {
   id: string;

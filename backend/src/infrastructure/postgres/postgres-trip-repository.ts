@@ -1,8 +1,16 @@
 import type { RouteKind } from '../../companies/company.ts';
 import { AppError } from '../../shared/app-error.ts';
 import type { NewTrip, TripRepository } from '../../trips/ports.ts';
-import type { ActiveTrip, TripRecord } from '../../trips/trip.ts';
+import type { ActiveTrip, RouteSignup, TripRecord } from '../../trips/trip.ts';
 import { isUniqueViolation, type Sql } from './database.ts';
+
+type SignupRow = {
+  route_id: string;
+  user_id: string;
+  name: string;
+  address: string;
+  joined_at: Date;
+};
 
 type TripRow = {
   id: string;
@@ -49,11 +57,90 @@ export class PostgresTripRepository implements TripRepository {
     return row?.route_id ?? null;
   }
 
-  async start({ companyId, route, driverId, at }: NewTrip): Promise<void> {
+  async startedRouteIdsOnDate(companyId: string, serviceDate: string, timeZone: string): Promise<string[]> {
+    const rows = await this.#sql<{ route_id: string }[]>`
+      SELECT DISTINCT route_id FROM trips
+      WHERE company_id = ${companyId}
+        AND route_id IS NOT NULL
+        AND to_char(started_at AT TIME ZONE ${timeZone}, 'YYYY-MM-DD') = ${serviceDate}`;
+    return rows.map((row) => row.route_id);
+  }
+
+  async listRouteSignups(companyId: string, serviceDate: string): Promise<RouteSignup[]> {
+    const rows = await this.#sql<SignupRow[]>`
+      SELECT rs.route_id, rs.user_id, u.name, u.address, rs.joined_at
+      FROM route_signups rs
+      INNER JOIN users u ON u.id = rs.user_id
+      INNER JOIN user_companies uc ON uc.user_id = rs.user_id AND uc.company_id = rs.company_id
+      WHERE rs.company_id = ${companyId} AND rs.service_date = ${serviceDate}
+      ORDER BY rs.joined_at, u.name`;
+    return rows.map((row) => ({
+      routeId: row.route_id,
+      userId: row.user_id,
+      name: row.name,
+      address: row.address,
+      joinedAt: row.joined_at,
+    }));
+  }
+
+  async addRouteSignup(
+    companyId: string,
+    routeId: string,
+    serviceDate: string,
+    userId: string,
+    at: Date,
+  ): Promise<'added' | 'trip_active'> {
+    return this.#sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM companies WHERE id = ${companyId} FOR SHARE`;
+      const [active] = await tx`SELECT 1 FROM trips WHERE company_id = ${companyId} AND status = 'active'`;
+      if (active) return 'trip_active' as const;
+      await tx`
+        INSERT INTO route_signups (company_id, route_id, service_date, user_id, joined_at)
+        VALUES (${companyId}, ${routeId}, ${serviceDate}, ${userId}, ${at})
+        ON CONFLICT (route_id, service_date, user_id) DO NOTHING`;
+      return 'added' as const;
+    });
+  }
+
+  async removeRouteSignup(
+    companyId: string,
+    routeId: string,
+    serviceDate: string,
+    userId: string,
+  ): Promise<'removed' | 'not_signed_up' | 'trip_active'> {
+    return this.#sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM companies WHERE id = ${companyId} FOR SHARE`;
+      const [active] = await tx`SELECT 1 FROM trips WHERE company_id = ${companyId} AND status = 'active'`;
+      if (active) return 'trip_active' as const;
+      const rows = await tx`
+        DELETE FROM route_signups
+        WHERE company_id = ${companyId} AND route_id = ${routeId} AND service_date = ${serviceDate} AND user_id = ${userId}
+        RETURNING 1`;
+      return rows.length > 0 ? ('removed' as const) : ('not_signed_up' as const);
+    });
+  }
+
+  async start({ companyId, route, driverId, at, serviceDate }: NewTrip): Promise<void> {
     try {
-      await this.#sql`
-        INSERT INTO trips (company_id, route_id, route_name, route_kind, driver_id, status, started_at)
-        VALUES (${companyId}, ${route.id}, ${route.name}, ${route.kind}, ${driverId}, 'active', ${at})`;
+      await this.#sql.begin(async (tx) => {
+        await tx`SELECT 1 FROM companies WHERE id = ${companyId} FOR UPDATE`;
+        const [created] = await tx<{ id: string }[]>`
+          INSERT INTO trips (company_id, route_id, route_name, route_kind, driver_id, status, started_at)
+          VALUES (${companyId}, ${route.id}, ${route.name}, ${route.kind}, ${driverId}, 'active', ${at})
+          RETURNING id`;
+        if (serviceDate) {
+          await tx`
+            INSERT INTO trip_passengers (trip_id, user_id, joined_at)
+            SELECT ${created!.id}, rs.user_id, rs.joined_at
+            FROM route_signups rs
+            INNER JOIN user_companies uc ON uc.user_id = rs.user_id AND uc.company_id = rs.company_id
+            WHERE rs.company_id = ${companyId} AND rs.route_id = ${route.id} AND rs.service_date = ${serviceDate}
+            ON CONFLICT (trip_id, user_id) DO NOTHING`;
+          await tx`
+            DELETE FROM route_signups
+            WHERE company_id = ${companyId} AND route_id = ${route.id} AND service_date = ${serviceDate}`;
+        }
+      });
     } catch (error) {
       if (isUniqueViolation(error, 'trips_one_active_per_company')) {
         throw new AppError('TRIP_ALREADY_ACTIVE', 'A trip is already active.');

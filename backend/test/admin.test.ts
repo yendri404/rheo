@@ -318,14 +318,14 @@ describe('admin company management', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().companies).toEqual([
-      { id: acme.id, name: 'Acme', routes: [{ id: expect.any(String), name: 'Centro', kind: 'pickup' }] },
+      { id: acme.id, name: 'Acme', routes: [{ id: expect.any(String), name: 'Centro', kind: 'pickup', opensAt: null }] },
       {
         id: eureka.id,
         name: 'Eureka',
         routes: [
-          { id: expect.any(String), name: 'Mañana', kind: 'pickup' },
-          { id: expect.any(String), name: 'Norte', kind: 'dropoff' },
-          { id: expect.any(String), name: 'Sur', kind: 'dropoff' },
+          { id: expect.any(String), name: 'Mañana', kind: 'pickup', opensAt: null },
+          { id: expect.any(String), name: 'Norte', kind: 'dropoff', opensAt: null },
+          { id: expect.any(String), name: 'Sur', kind: 'dropoff', opensAt: null },
         ],
       },
     ]);
@@ -337,7 +337,7 @@ describe('admin company management', () => {
     const created = await call('POST', '/admin/companies', admin, {
       name: ' Globex ',
       routes: [
-        { name: ' Turno 1 ', kind: 'pickup' },
+        { name: ' Turno 1 ', kind: 'pickup', opensAt: '06:00' },
         { name: 'Turno 2', kind: 'dropoff' },
       ],
     });
@@ -348,8 +348,8 @@ describe('admin company management', () => {
       id: expect.any(String),
       name: 'Globex',
       routes: [
-        { id: expect.any(String), name: 'Turno 1', kind: 'pickup' },
-        { id: expect.any(String), name: 'Turno 2', kind: 'dropoff' },
+        { id: expect.any(String), name: 'Turno 1', kind: 'pickup', opensAt: '06:00' },
+        { id: expect.any(String), name: 'Turno 2', kind: 'dropoff', opensAt: null },
       ],
     });
 
@@ -383,6 +383,8 @@ describe('admin company management', () => {
       { name: 'Ok', routes: [{ ...route, kind: 'express' }] },
       { name: 'Ok', routes: [{ ...route, name: '' }] },
       { name: 'Ok', routes: [{ ...route, name: 'x'.repeat(25) }] },
+      { name: 'Ok', routes: [{ ...route, opensAt: '25:00' }] },
+      { name: 'Ok', routes: [{ ...route, opensAt: '6:00' }] },
       { name: 'Ok', routes: [route, { ...route, name: 'TURNO' }] },
       { name: 'Ok', routes: Array.from({ length: 21 }, (_, i) => ({ ...route, name: `R${i}` })) },
     ]) {
@@ -403,8 +405,8 @@ describe('admin company management', () => {
     const response = await call('PATCH', `/admin/companies/${eureka.id}`, admin, {
       name: 'Eureka C.A.',
       routes: [
-        { id: norte!.id, name: 'Norte', kind: 'dropoff' },
-        { id: manana!.id, name: 'Amanecer', kind: 'pickup' },
+        { id: norte!.id, name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+        { id: manana!.id, name: 'Amanecer', kind: 'pickup', opensAt: '06:00' },
         { name: 'Este', kind: 'dropoff' },
       ],
     });
@@ -414,14 +416,14 @@ describe('admin company management', () => {
       id: eureka.id,
       name: 'Eureka C.A.',
       routes: [
-        { id: norte!.id, name: 'Norte', kind: 'dropoff' },
-        { id: manana!.id, name: 'Amanecer', kind: 'pickup' },
-        { id: expect.any(String), name: 'Este', kind: 'dropoff' },
+        { id: norte!.id, name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+        { id: manana!.id, name: 'Amanecer', kind: 'pickup', opensAt: '06:00' },
+        { id: expect.any(String), name: 'Este', kind: 'dropoff', opensAt: null },
       ],
     });
     expect(response.json().company.routes.map((r: { id: string }) => r.id)).not.toContain(sur!.id);
     const view = (await call('GET', `/trips/current${inEureka}`, await userLogin('driver@test.dev'))).json();
-    expect(view.nextRoute).toEqual({ name: 'Norte', kind: 'dropoff' });
+    expect(view.nextRoute).toEqual({ name: 'Norte', kind: 'dropoff', opensAt: '16:45' });
     expect((await call('GET', '/me', await userLogin('ana@test.dev'))).json().companies).toEqual([
       { id: eureka.id, name: 'Eureka C.A.' },
     ]);

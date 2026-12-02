@@ -29,6 +29,11 @@ const route = z.object({
   id: z.uuid().optional(),
   name: z.string().trim().min(1).max(24),
   kind: z.enum(['pickup', 'dropoff']),
+  opensAt: z
+    .string()
+    .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'opensAt must be HH:MM')
+    .nullable()
+    .optional(),
 });
 const routes = z
   .array(route)
