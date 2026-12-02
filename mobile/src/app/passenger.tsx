@@ -101,18 +101,20 @@ function PassengerScreen() {
     <ScreenLayout
       // A started or finished trip replays the entrance animation while the app is open.
       contentKey={!state ? 'loading' : (trip?.id ?? (open ? `open-${open.routeId}` : 'idle'))}
-      // Without the map the sheet hugs its content, leaving the (dotted) green area as the focus.
-      sheet={waitingForPickup ? 'fill' : 'content'}
+      // Fullscreen light foreground when showing the live GPS map; otherwise the sheet hugs its content.
+      sheet={waitingForPickup ? 'fullscreen' : 'content'}
       headerAlign="bottom"
       onSignOut={signOut}
       connected={connected}
       header={
-        <>
-          <Greeting name={session.user.name} />
-          <Animated.Text key={status} entering={motion.textEnter} style={styles.status}>
-            {status}
-          </Animated.Text>
-        </>
+        waitingForPickup ? undefined : (
+          <>
+            <Greeting name={session.user.name} />
+            <Animated.Text key={status} entering={motion.textEnter} style={styles.status}>
+              {status}
+            </Animated.Text>
+          </>
+        )
       }
       footer={
         state && (
@@ -155,6 +157,44 @@ function PassengerScreen() {
       {!state ? (
         // Nothing to load while the account has no company; the header explains it.
         !unavailable && <ActivityIndicator color={colors.primary} />
+      ) : waitingForPickup ? (
+        <View style={styles.mapScreen}>
+          <View style={styles.mapHeader}>
+            <Text style={styles.mapRouteTitle} numberOfLines={1}>
+              Ruta: {route?.name ?? '—'}
+            </Text>
+            <Animated.Text
+              key={status}
+              entering={motion.textEnter}
+              style={[styles.mapStatus, proximity.near && styles.mapStatusNear]}
+              numberOfLines={2}
+            >
+              {status}
+            </Animated.Text>
+          </View>
+          <Animated.View entering={motion.sheetEnter} style={styles.mapFill}>
+            <DriverMap
+              position={driverLocation.position}
+              stale={driverLocation.stale}
+              near={proximity.near}
+              self={ownLocation.position}
+              height="fill"
+            />
+          </Animated.View>
+          {!ownLocation.position && (
+            <Text style={styles.locationHint}>
+              {ownLocation.denied
+                ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
+                : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)'}
+            </Text>
+          )}
+          {error && (
+            <Text style={styles.error} accessibilityRole="alert">
+              {error}
+            </Text>
+          )}
+          <InstallAppButton />
+        </View>
       ) : (
         <View>
           <Text style={styles.caption}>
@@ -164,8 +204,7 @@ function PassengerScreen() {
             <RouteBanner
               label={route?.name ?? '—'}
               highlighted={canJoin && !joined}
-              // Center stage unless the map is showing; then it shrinks to leave room for it.
-              size={waitingForPickup ? 'compact' : 'large'}
+              size="large"
             />
           </View>
           {notificationPrompt.canAsk && !joined && (
@@ -177,23 +216,6 @@ function PassengerScreen() {
             >
               <Text style={styles.cancelLabel}>Activar avisos de ruta</Text>
             </Pressable>
-          )}
-          {waitingForPickup && (
-            <Animated.View entering={motion.sheetEnter} style={styles.map}>
-              <DriverMap
-                position={driverLocation.position}
-                stale={driverLocation.stale}
-                near={proximity.near}
-                self={ownLocation.position}
-              />
-              {waitingForPickup && !ownLocation.position && (
-                <Text style={styles.locationHint}>
-                  {ownLocation.denied
-                    ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
-                    : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)'}
-                </Text>
-              )}
-            </Animated.View>
           )}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
@@ -212,8 +234,13 @@ const styles = StyleSheet.create({
   status: { fontFamily: fonts.regular, fontSize: 15, color: 'rgba(234, 240, 241, 0.85)', marginTop: 8 },
   caption: { fontFamily: fonts.regular, fontSize: 22, color: colors.dark },
   banner: { marginTop: 14, marginLeft: -8 },
-  map: { marginTop: 20 },
-  locationHint: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText, marginTop: 10, textAlign: 'center' },
+  mapScreen: { flex: 1 },
+  mapHeader: { paddingHorizontal: 4, marginBottom: 6, gap: 2 },
+  mapRouteTitle: { fontFamily: fonts.bold, fontSize: 17, color: colors.dark },
+  mapStatus: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText },
+  mapStatusNear: { fontFamily: fonts.bold, color: colors.primary },
+  mapFill: { flex: 1 },
+  locationHint: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, marginTop: 6, textAlign: 'center' },
   cancel: {
     alignSelf: 'center',
     marginTop: 12,

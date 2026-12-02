@@ -1,6 +1,6 @@
 import { Redirect } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption, TripReport } from '../api/types';
@@ -67,7 +67,6 @@ function DriverScreen() {
 type CompanyTripsProps = { company: Company; companies: Company[]; onSelectCompany: (companyId: string) => void };
 
 function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps) {
-  const { height: windowHeight } = useWindowDimensions();
   const { session, api, signOut, refreshUser } = useAuthenticated();
   const { state, setState, connected, unavailable } = useTripState<DriverState>(session.token, api, {
     onUnauthorized: signOut,
@@ -372,8 +371,47 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         ? 'Todas las paradas confirmadas'
         : `${pending} de ${trip.passengers.length} paradas pendientes`;
 
-  // Give the GPS map the available space between header and footer on pickup routes.
-  const mapHeight = Math.max(360, Math.round(windowHeight - 330));
+  if (isPickupTrip) {
+    return (
+      <ScreenLayout
+        contentKey={trip.id}
+        sheet="fullscreen"
+        onSignOut={askSignOut}
+        topStart={companySelect}
+        connected={connected}
+        footer={
+          <PrimaryButton
+            label="Terminar ruta"
+            disabled={!trip.canFinish}
+            loading={busy === 'finish'}
+            onPress={() => finishTrip(trip)}
+          />
+        }
+      >
+        <View style={styles.mapHeader}>
+          <Text style={styles.mapRouteTitle} numberOfLines={1}>
+            Ruta: {trip.route.name}
+          </Text>
+          <Animated.Text key={status} entering={motion.textEnter} style={styles.mapStatus} numberOfLines={1}>
+            {status}
+          </Animated.Text>
+        </View>
+        {errorBanner}
+        {tracking === 'denied' && (
+          <Text style={styles.mapNotice} accessibilityRole="alert">
+            Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
+          </Text>
+        )}
+        {tracking === 'foreground' && (
+          <Text style={styles.mapNotice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
+        )}
+        <Animated.View entering={motion.sheetEnter} style={styles.mapFill}>
+          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} height="fill" />
+        </Animated.View>
+        {dialog}
+      </ScreenLayout>
+    );
+  }
 
   return (
     <ScreenLayout
@@ -405,19 +443,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       }
     >
       {errorBanner}
-      {tracking === 'denied' && (
-        <Text style={styles.notice} accessibilityRole="alert">
-          Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
-        </Text>
-      )}
-      {tracking === 'foreground' && (
-        <Text style={styles.notice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
-      )}
-      {isPickupTrip ? (
-        <Animated.View entering={motion.sheetEnter} style={styles.map}>
-          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} height={mapHeight} />
-        </Animated.View>
-      ) : trip.passengers.length === 0 ? (
+      {trip.passengers.length === 0 ? (
         <Animated.Text entering={motion.textEnter} style={styles.empty}>
           Los pasajeros aparecerán aquí en cuanto se anoten.
         </Animated.Text>
@@ -463,7 +489,18 @@ const styles = StyleSheet.create({
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
-  map: { marginBottom: 4 },
+  mapHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  mapRouteTitle: { fontFamily: fonts.bold, fontSize: 17, color: colors.dark, flexShrink: 1 },
+  mapStatus: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, flexShrink: 1, textAlign: 'right' },
+  mapNotice: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, paddingHorizontal: 4, marginBottom: 6 },
+  mapFill: { flex: 1 },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
   savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {

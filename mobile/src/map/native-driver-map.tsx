@@ -26,7 +26,7 @@ const CARACAS: [number, number] = [-66.9146, 10.5061];
  * driver-map.web.tsx: the pin glides between fixes, the camera keeps driver and passenger in view
  * until the user pans, and a button brings the camera back.
  */
-export function NativeDriverMap({ position, stale, near, self }: DriverMapProps) {
+export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIGHT }: DriverMapProps) {
   const cameraRef = useRef<CameraRef>(null);
   const reduceMotion = useReducedMotion();
   // Android drops camera calls until the style has loaded, and the server replays the driver's last
@@ -102,7 +102,7 @@ export function NativeDriverMap({ position, stale, near, self }: DriverMapProps)
   }
 
   return (
-    <MapFrame near={near} height={MAP_HEIGHT}>
+    <MapFrame near={near} height={height}>
       <Map
         style={styles.fill}
         mapStyle={MAP_STYLE}

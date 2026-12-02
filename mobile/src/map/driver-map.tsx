@@ -13,6 +13,7 @@ export type DriverMapProps = {
   near: boolean;
   /** The passenger's own position, shown as a small dot. Never leaves the device. */
   self: LatLng | null;
+  height?: number | 'fill';
 };
 
 /**
@@ -35,7 +36,7 @@ const NativeMap = loadNativeMap();
 export function DriverMap(props: DriverMapProps) {
   if (NativeMap) return <NativeMap {...props} />;
   return (
-    <MapFrame near={props.near} height={220}>
+    <MapFrame near={props.near} height={props.height ?? 220}>
       <View style={styles.box}>
         <Text style={styles.text}>
           {props.position ? 'El chofer va en camino.' : 'Esperando la ubicación del chofer…'}

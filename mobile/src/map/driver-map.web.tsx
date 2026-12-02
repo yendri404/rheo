@@ -15,6 +15,7 @@ export type DriverMapProps = {
   near: boolean;
   /** The passenger's own position, shown as a small dot. Never leaves the device. */
   self: LatLng | null;
+  height?: number | 'fill';
 };
 
 /** Free vector tiles, no API key (https://openfreemap.org). */
@@ -79,7 +80,7 @@ function cameraFor(map: MapLibreMap, driver: LatLng, self: LatLng | null) {
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function DriverMap({ position, stale, near, self }: DriverMapProps) {
+export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: DriverMapProps) {
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
@@ -192,7 +193,7 @@ export function DriverMap({ position, stale, near, self }: DriverMapProps) {
   }
 
   return (
-    <MapFrame near={near} height={MAP_HEIGHT}>
+    <MapFrame near={near} height={height}>
       <View ref={containerRef} style={styles.fill} nativeID="driver-map" />
       {!position && (
         <View style={styles.overlay} pointerEvents="none">

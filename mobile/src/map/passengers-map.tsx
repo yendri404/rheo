@@ -10,7 +10,7 @@ export type PassengerMarker = { userId: string; name: string; lat: number; lng: 
 export type PassengersMapProps = {
   driverPosition: LatLng | null;
   passengers: PassengerMarker[];
-  height?: number;
+  height?: number | 'fill';
 };
 
 function loadNativeMap(): ComponentType<PassengersMapProps> | null {
