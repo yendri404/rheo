@@ -13,23 +13,43 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
       setPosition(null);
       return;
     }
+    let watchId: number | null = null;
+    let fellBack = false;
     const onPosition = ({ coords }: GeolocationPosition) => {
       setDenied(false);
       setPosition({ lat: coords.latitude, lng: coords.longitude });
     };
-    const onError = (error: GeolocationPositionError) => {
-      if (error.code === error.PERMISSION_DENIED) setDenied(true);
+    const startWatch = (highAccuracy: boolean) => {
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      watchId = navigator.geolocation.watchPosition(
+        onPosition,
+        (error) => {
+          if (error.code === error.PERMISSION_DENIED) {
+            setDenied(true);
+          } else if (highAccuracy && !fellBack) {
+            fellBack = true;
+            startWatch(false);
+          }
+        },
+        { enableHighAccuracy: highAccuracy, maximumAge: 5_000, timeout: 15_000 },
+      );
     };
-    const watchId = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 5_000 });
+    startWatch(true);
     // Browsers pause the watch in the background and may take a while to resume it. Ask for a
     // fresh fix as soon as the PWA is back on screen, instead of showing where the passenger was.
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') {
-        navigator.geolocation.getCurrentPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 });
+        navigator.geolocation.getCurrentPosition(
+          onPosition,
+          (error) => {
+            if (error.code === error.PERMISSION_DENIED) setDenied(true);
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
+        );
       }
     });
     return () => {
-      navigator.geolocation.clearWatch(watchId);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
       subscription.remove();
     };
   }, [enabled]);

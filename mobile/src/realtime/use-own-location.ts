@@ -27,7 +27,7 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
         return;
       }
       subscription = await Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.Balanced, distanceInterval: 20, timeInterval: 5_000 },
+        { accuracy: Location.Accuracy.High, distanceInterval: 5, timeInterval: 5_000 },
         ({ coords }) => setPosition({ lat: coords.latitude, lng: coords.longitude }),
       );
       if (cancelled) subscription.remove();

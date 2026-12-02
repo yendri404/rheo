@@ -29,3 +29,30 @@ export function framingFor(driver: LatLng, self: LatLng | null): Framing {
     ],
   };
 }
+
+/**
+ * Camera that keeps the driver and all waiting passengers in view. Returns null when no
+ * positions are known yet so the caller can keep its default viewport.
+ */
+export function framingForMany(driver: LatLng | null, passengers: ReadonlyArray<LatLng>): Framing | null {
+  const points = driver ? [driver, ...passengers] : [...passengers];
+  if (points.length === 0) return null;
+  if (points.length === 1) return { center: [points[0]!.lng, points[0]!.lat], zoom: DRIVER_ZOOM };
+
+  let west = points[0]!.lng;
+  let east = points[0]!.lng;
+  let south = points[0]!.lat;
+  let north = points[0]!.lat;
+  for (let i = 1; i < points.length; i += 1) {
+    const p = points[i]!;
+    if (p.lng < west) west = p.lng;
+    if (p.lng > east) east = p.lng;
+    if (p.lat < south) south = p.lat;
+    if (p.lat > north) north = p.lat;
+  }
+
+  if (distanceMeters({ lat: south, lng: west }, { lat: north, lng: east }) < CLOSE_UP_METERS) {
+    return { center: [(west + east) / 2, (south + north) / 2], zoom: CLOSE_UP_ZOOM };
+  }
+  return { bounds: [west, south, east, north] };
+}

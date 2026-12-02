@@ -58,8 +58,8 @@ function PassengerScreen() {
   // driver socket and GPS are closed to save mobile data and battery. The passenger's position stays on the device.
   // Dropoff routes have no map or GPS at all, only pickup routes do.
   const waitingForPickup = joined && !pickedUp && trip !== null && trip.route.kind === 'pickup';
-  const driverLocation = useDriverLocation(session.token, waitingForPickup);
   const ownLocation = useOwnLocation(waitingForPickup);
+  const driverLocation = useDriverLocation(session.token, waitingForPickup, ownLocation.position);
   const proximity = useDriverProximity(
     waitingForPickup ? driverLocation.position : null,
     ownLocation.position,

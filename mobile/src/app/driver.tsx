@@ -1,11 +1,15 @@
 import { Redirect } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, Route, RouteOption, TripReport } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
+import { useLocalDriverPosition } from '../location/driver-position-store';
 import { useDriverTracking } from '../location/use-driver-tracking';
+import { PassengersMap, type PassengerMarker } from '../map/passengers-map';
+import { passengersToAutoConfirm } from '../map/proximity';
+import { usePassengerLocations } from '../realtime/use-passenger-locations';
 import { useTripState } from '../realtime/use-trip-state';
 import { saveTripPdf } from '../reports/save-trip-pdf';
 import { useAuthenticated, useSession } from '../session/session-context';
@@ -62,6 +66,7 @@ function DriverScreen() {
 type CompanyTripsProps = { company: Company; companies: Company[]; onSelectCompany: (companyId: string) => void };
 
 function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps) {
+  const { height: windowHeight } = useWindowDimensions();
   const { session, api, signOut, refreshUser } = useAuthenticated();
   const { state, setState, connected, unavailable } = useTripState<DriverState>(session.token, api, {
     onUnauthorized: signOut,
@@ -78,7 +83,45 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   // The route the driver wants to run next — defaults to the cyclic nextRoute, overridable via dropdown.
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   // Only pickup routes share GPS; passengers of dropoff routes have no map.
-  const tracking = useDriverTracking(state?.activeTrip?.route.kind === 'pickup');
+  const isPickupTrip = state?.activeTrip?.route.kind === 'pickup';
+  const tracking = useDriverTracking(isPickupTrip);
+  const driverPosition = useLocalDriverPosition();
+  const passengerLocations = usePassengerLocations(session.token, state?.activeTrip?.id ?? null, isPickupTrip, driverPosition);
+  const autoConfirmInFlightRef = useRef<Set<string>>(new Set());
+  const setStateRef = useRef(setState);
+  setStateRef.current = setState;
+
+  const activeTrip = state?.activeTrip ?? null;
+  const waitingMarkers = useMemo<PassengerMarker[]>(() => {
+    if (!activeTrip || activeTrip.route.kind !== 'pickup') return [];
+    const markers: PassengerMarker[] = [];
+    for (const passenger of activeTrip.passengers) {
+      if (passenger.confirmed) continue;
+      const loc = passengerLocations[passenger.userId];
+      if (loc) markers.push({ userId: passenger.userId, name: passenger.name, lat: loc.lat, lng: loc.lng });
+    }
+    return markers;
+  }, [activeTrip, passengerLocations]);
+
+  // Automatically confirm each waiting passenger when the driver gets within 10 meters.
+  useEffect(() => {
+    if (!activeTrip || activeTrip.route.kind !== 'pickup') {
+      autoConfirmInFlightRef.current.clear();
+      return;
+    }
+    const due = passengersToAutoConfirm(driverPosition, activeTrip.passengers, passengerLocations, autoConfirmInFlightRef.current);
+    for (const userId of due) {
+      autoConfirmInFlightRef.current.add(userId);
+      api
+        .confirmStop(userId, company.id)
+        .then((next) => {
+          setStateRef.current(next as DriverState);
+        })
+        .catch(() => {
+          autoConfirmInFlightRef.current.delete(userId);
+        });
+    }
+  }, [activeTrip, driverPosition, passengerLocations, api, company.id]);
 
   async function run(key: string, action: () => Promise<unknown>) {
     setBusy(key);
@@ -302,9 +345,14 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         ? 'Todas las paradas confirmadas'
         : `${pending} de ${trip.passengers.length} paradas pendientes`;
 
+  const hasPassengers = trip.passengers.length > 0;
+  const passengerListMaxHeight = Math.max(180, Math.round(windowHeight * 0.36));
+
   return (
     <ScreenLayout
       contentKey={trip.id}
+      // On pickup routes, start hugging the map when empty and rise smoothly once passengers arrive.
+      sheet={isPickupTrip && !hasPassengers ? 'content' : 'fill'}
       headerAlign="bottom"
       onSignOut={askSignOut}
       topStart={companySelect}
@@ -333,30 +381,57 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       {errorBanner}
       {tracking === 'denied' && (
         <Text style={styles.notice} accessibilityRole="alert">
-          Activa la ubicación para que los pasajeros vean dónde estás.
+          Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
         </Text>
       )}
       {tracking === 'foreground' && (
         <Text style={styles.notice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
       )}
-      {trip.passengers.length === 0 && (
+      {trip.route.kind === 'pickup' && (
+        <Animated.View entering={motion.sheetEnter} style={styles.map}>
+          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} />
+        </Animated.View>
+      )}
+      {trip.passengers.length === 0 ? (
         <Animated.Text entering={motion.textEnter} style={styles.empty}>
           Los pasajeros aparecerán aquí en cuanto se anoten.
         </Animated.Text>
+      ) : isPickupTrip ? (
+        <ScrollView
+          style={[
+            styles.passengerList,
+            { maxHeight: passengerListMaxHeight },
+            Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : undefined,
+          ]}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator
+        >
+          {/* New passengers spring in, cancelled ones slide out, and the rest glide into place. */}
+          {trip.passengers.map((item) => (
+            <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
+              <PassengerRow
+                name={item.name}
+                address={item.address}
+                confirmed={item.confirmed}
+                loading={busy === item.userId}
+                onConfirm={() => confirmStop(item)}
+              />
+            </Animated.View>
+          ))}
+        </ScrollView>
+      ) : (
+        trip.passengers.map((item) => (
+          <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
+            <PassengerRow
+              name={item.name}
+              address={item.address}
+              confirmed={item.confirmed}
+              loading={busy === item.userId}
+              onConfirm={() => confirmStop(item)}
+            />
+          </Animated.View>
+        ))
       )}
-      {/* Plain map instead of FlatList: the layout already scrolls, and a route has few passengers.
-          New passengers spring in, cancelled ones slide out, and the rest glide into place. */}
-      {trip.passengers.map((item) => (
-        <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
-          <PassengerRow
-            name={item.name}
-            address={item.address}
-            confirmed={item.confirmed}
-            loading={busy === item.userId}
-            onConfirm={() => confirmStop(item)}
-          />
-        </Animated.View>
-      ))}
       {dialog}
     </ScreenLayout>
   );
@@ -372,6 +447,8 @@ const styles = StyleSheet.create({
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
+  map: { marginBottom: 14 },
+  passengerList: { flexGrow: 0 },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
   savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {

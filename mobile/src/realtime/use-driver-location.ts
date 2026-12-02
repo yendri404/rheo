@@ -1,39 +1,63 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { wsUrl } from '../api/api-url';
+import type { LatLng } from '../map/proximity';
 import { isStale, measuredAt, SILENT_SOCKET_MS } from './driver-position';
 
 /** `measuredAt`: when the position was true, on this phone's clock (see driver-position.ts). */
 export type DriverPosition = { lat: number; lng: number; heading: number | null; at: string; measuredAt: number };
 
 const MAX_BACKOFF_MS = 15_000;
+/** Brief delay after sending `auth` so the server finishes authenticating before receiving `passenger-position`. */
+const AUTH_SETTLE_MS = 350;
 
 /**
- * Live driver position from /ws/location. Only connects while `enabled` (the passenger joined the
- * trip); the server also enforces that, this just avoids an idle connection.
+ * Live driver position from /ws/location, and shares the passenger's own position back to the
+ * driver while `enabled` (waiting for pickup). The server enforces that only joined, unconfirmed
+ * passengers can share and only the trip's driver receives it.
  */
-export function useDriverLocation(token: string, enabled: boolean) {
+export function useDriverLocation(token: string, enabled: boolean, ownPosition: LatLng | null = null) {
   const [position, setPosition] = useState<DriverPosition | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const socketRef = useRef<WebSocket | null>(null);
+  const readyRef = useRef(false);
+  const ownPositionRef = useRef<LatLng | null>(ownPosition);
+  ownPositionRef.current = ownPosition;
 
   useEffect(() => {
     if (!enabled) {
       setPosition(null);
+      socketRef.current = null;
+      readyRef.current = false;
       return;
     }
     let socket: WebSocket | null = null;
     let disposed = false;
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let authTimer: ReturnType<typeof setTimeout> | undefined;
     let lastActivity = Date.now();
+
+    function sendOwnPosition(target: WebSocket, pos: LatLng | null) {
+      if (!pos || target.readyState !== WebSocket.OPEN) return;
+      target.send(JSON.stringify({ type: 'passenger-position', lat: pos.lat, lng: pos.lng }));
+    }
 
     function connect() {
       const current = new WebSocket(wsUrl('/ws/location'));
       socket = current;
+      socketRef.current = current;
+      readyRef.current = false;
       lastActivity = Date.now();
       current.onopen = () => {
         lastActivity = Date.now();
         current.send(JSON.stringify({ type: 'auth', token }));
+        clearTimeout(authTimer);
+        authTimer = setTimeout(() => {
+          if (disposed || socketRef.current !== current) return;
+          readyRef.current = true;
+          sendOwnPosition(current, ownPositionRef.current);
+        }, AUTH_SETTLE_MS);
       };
       current.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
@@ -50,6 +74,7 @@ export function useDriverLocation(token: string, enabled: boolean) {
       };
       current.onclose = (event) => {
         if (disposed || socket !== current || event.code === 4401) return;
+        readyRef.current = false;
         retry = setTimeout(connect, Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt++));
       };
     }
@@ -60,9 +85,11 @@ export function useDriverLocation(token: string, enabled: boolean) {
     function reconnect() {
       lastActivity = Date.now();
       clearTimeout(retry);
+      clearTimeout(authTimer);
       attempt = 0;
       const previous = socket;
       socket = null;
+      readyRef.current = false;
       previous?.close();
       connect();
     }
@@ -82,11 +109,21 @@ export function useDriverLocation(token: string, enabled: boolean) {
     return () => {
       disposed = true;
       clearTimeout(retry);
+      clearTimeout(authTimer);
       clearInterval(watchdog);
       subscription.remove();
+      socketRef.current = null;
+      readyRef.current = false;
       socket?.close();
     };
   }, [token, enabled]);
+
+  // Send the passenger's GPS updates to the driver as they arrive while waiting for pickup.
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!enabled || !ownPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'passenger-position', lat: ownPosition.lat, lng: ownPosition.lng }));
+  }, [enabled, ownPosition]);
 
   // Re-evaluate staleness even when no message arrives, and right away when the app returns to the
   // screen (timers are paused in the background, so `now` would be minutes old).

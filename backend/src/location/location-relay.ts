@@ -24,16 +24,29 @@ const positionFields = z.object({
   heading: z.number().min(0).max(360).nullish(),
 });
 const positionMessage = positionFields.extend({ type: z.literal('position') });
+const passengerPositionMessage = z.object({
+  type: z.literal('passenger-position'),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+});
 
 export type PositionReport = z.infer<typeof positionFields>;
 /** `relayed`/`throttled` both mean "keep sending"; `no-trip` means the driver should stop tracking. */
 export type ReportOutcome = 'relayed' | 'throttled' | 'no-trip';
 
 type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date };
+type PassengerPosition = { userId: string; lat: number; lng: number; at: Date };
 type Client = { socket: WebSocket; user: User; alive: boolean };
 
 export function canSeeDriver(trip: ActiveTrip | null, user: User): trip is ActiveTrip {
   return trip !== null && user.role === 'passenger' && trip.passengers.some((passenger) => passenger.userId === user.id);
+}
+
+export function isWaitingPassenger(trip: ActiveTrip, user: User): boolean {
+  return (
+    user.role === 'passenger' &&
+    trip.passengers.some((passenger) => passenger.userId === user.id && passenger.confirmedAt === null)
+  );
 }
 
 /** Trips started before drivers were recorded belong to any driver of their company. */
@@ -45,10 +58,14 @@ export function drives(trip: ActiveTrip, driver: User): boolean {
 export class LocationRelay {
   readonly #clients = new Set<Client>();
   readonly #tripService: TripService;
-  /** Latest position per running trip. */
+  /** Latest driver position per running trip. */
   readonly #last = new Map<string, DriverPosition>();
+  /** Latest passenger positions per running trip, keyed by tripId -> userId. */
+  readonly #passengerLast = new Map<string, Map<string, PassengerPosition>>();
   /** Time of the latest accepted report per driver, for throttling. */
   readonly #reportedAt = new Map<string, number>();
+  /** Time of the latest accepted report per passenger, for throttling. */
+  readonly #passengerReportedAt = new Map<string, number>();
   #heartbeat: NodeJS.Timeout | undefined;
 
   constructor(tripService: TripService) {
@@ -66,8 +83,22 @@ export class LocationRelay {
       socket.on('message', (raw) => {
         this.#onPosition(user, raw.toString()).catch(() => {});
       });
+      // Replay the latest positions of waiting passengers so the driver sees them right away.
+      for (const trip of await this.#tripService.activeTrips()) {
+        if (!drives(trip, user)) continue;
+        const byPassenger = this.#passengerLast.get(trip.id);
+        if (!byPassenger) continue;
+        for (const [userId, pos] of byPassenger) {
+          const waiting = trip.passengers.some((p) => p.userId === userId && p.confirmedAt === null);
+          if (waiting) sendPassengerPosition(client, trip.id, pos);
+          else byPassenger.delete(userId);
+        }
+      }
       return;
     }
+    socket.on('message', (raw) => {
+      this.#onPassengerPosition(user, raw.toString()).catch(() => {});
+    });
     // Late joiners see the driver right away instead of waiting for the next update.
     for (const trip of await this.#tripService.activeTrips()) {
       const last = this.#last.get(trip.id);
@@ -133,6 +164,44 @@ export class LocationRelay {
     const parsed = positionMessage.safeParse(safeJson(raw));
     if (parsed.success) await this.report(driver, parsed.data);
   }
+
+  async reportPassenger(passenger: User, position: { lat: number; lng: number }): Promise<ReportOutcome> {
+    const now = new Date();
+    const previous = this.#passengerReportedAt.get(passenger.id);
+    if (previous !== undefined && now.getTime() - previous < MIN_INTERVAL_MS) return 'throttled';
+
+    const active = await this.#tripService.activeTrips();
+    for (const tripId of this.#passengerLast.keys()) {
+      if (!active.some((trip) => trip.id === tripId)) this.#passengerLast.delete(tripId);
+    }
+    const waitingTrips = active.filter((trip) => isWaitingPassenger(trip, passenger));
+    if (waitingTrips.length === 0) {
+      this.#passengerReportedAt.delete(passenger.id);
+      return 'no-trip';
+    }
+
+    this.#passengerReportedAt.set(passenger.id, now.getTime());
+    const entry: PassengerPosition = { userId: passenger.id, lat: position.lat, lng: position.lng, at: now };
+    for (const trip of waitingTrips) {
+      let byPassenger = this.#passengerLast.get(trip.id);
+      if (!byPassenger) {
+        byPassenger = new Map();
+        this.#passengerLast.set(trip.id, byPassenger);
+      }
+      byPassenger.set(passenger.id, entry);
+      for (const client of this.#clients) {
+        if (client.user.role === 'driver' && drives(trip, client.user)) {
+          sendPassengerPosition(client, trip.id, entry);
+        }
+      }
+    }
+    return 'relayed';
+  }
+
+  async #onPassengerPosition(passenger: User, raw: string): Promise<void> {
+    const parsed = passengerPositionMessage.safeParse(safeJson(raw));
+    if (parsed.success) await this.reportPassenger(passenger, parsed.data);
+  }
 }
 
 function send(client: Client, position: DriverPosition): void {
@@ -141,6 +210,13 @@ function send(client: Client, position: DriverPosition): void {
   // `ageMs` lets the phone judge freshness without its clock having to match the server's.
   const ageMs = Math.max(0, Date.now() - at.getTime());
   client.socket.send(JSON.stringify({ type: 'driver-position', lat, lng, heading, at: at.toISOString(), ageMs }));
+}
+
+function sendPassengerPosition(client: Client, tripId: string, position: PassengerPosition): void {
+  if (client.socket.readyState !== client.socket.OPEN) return;
+  const { userId, lat, lng, at } = position;
+  const ageMs = Math.max(0, Date.now() - at.getTime());
+  client.socket.send(JSON.stringify({ type: 'passenger-position', tripId, userId, lat, lng, at: at.toISOString(), ageMs }));
 }
 
 function safeJson(raw: string): unknown {

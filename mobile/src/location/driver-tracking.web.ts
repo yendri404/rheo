@@ -1,5 +1,6 @@
 import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
+import { publishLocalDriverPosition } from './driver-position-store';
 import { GPS_INTERVAL_MS, HEARTBEAT_MS, shouldReport, shouldStopTracking, toPositionReport, type SentReport } from './position-report';
 
 /** Web build: browsers cannot track in the background, so the driver is shared only while the tab is open. */
@@ -26,13 +27,33 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   if (watchId !== null) return 'foreground';
   latest = null;
   lastSent = null;
-  watchId = navigator.geolocation.watchPosition(
-    ({ coords }) => {
-      latest = coords;
-      maybeSend();
+  const onPosition = ({ coords }: GeolocationPosition) => {
+    latest = coords;
+    publishLocalDriverPosition({ lat: coords.latitude, lng: coords.longitude });
+    maybeSend();
+  };
+  let fellBack = false;
+  const startWatch = (highAccuracy: boolean) => {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = navigator.geolocation.watchPosition(
+      onPosition,
+      (error) => {
+        if (highAccuracy && !fellBack && error.code !== error.PERMISSION_DENIED) {
+          fellBack = true;
+          startWatch(false);
+        }
+      },
+      { enableHighAccuracy: highAccuracy, maximumAge: GPS_INTERVAL_MS, timeout: 15_000 },
+    );
+  };
+  startWatch(true);
+  // Ask for an immediate fix too so passengers see the driver right away even while parked.
+  navigator.geolocation.getCurrentPosition(
+    onPosition,
+    () => {
+      navigator.geolocation.getCurrentPosition(onPosition, () => {}, { enableHighAccuracy: false, maximumAge: 30_000, timeout: 15_000 });
     },
-    () => {},
-    { enableHighAccuracy: true, maximumAge: GPS_INTERVAL_MS },
+    { enableHighAccuracy: true, maximumAge: GPS_INTERVAL_MS, timeout: 10_000 },
   );
   // Browsers only fire the watch when the position changes, so a parked driver needs a timer to keep reporting.
   heartbeat = setInterval(maybeSend, HEARTBEAT_MS / 2);
@@ -42,10 +63,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
     if (document.visibilityState !== 'visible') return;
     lastSent = null;
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        latest = coords;
-        maybeSend();
-      },
+      onPosition,
       () => maybeSend(),
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
     );
@@ -55,6 +73,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
 }
 
 export async function stopDriverTracking(): Promise<void> {
+  publishLocalDriverPosition(null);
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   if (heartbeat !== null) clearInterval(heartbeat);
   if (onVisible) document.removeEventListener('visibilitychange', onVisible);
