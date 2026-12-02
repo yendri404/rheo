@@ -10,14 +10,14 @@ import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { formatDistance, nearestPassenger, type LatLng } from './proximity';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const MAP_HEIGHT = 250;
+const DEFAULT_MAP_HEIGHT = 420;
 const FIT_PADDING = { top: 64, bottom: 48, left: 40, right: 40 };
 const GLIDE_MS = 1_800;
 const PIN_WIDTH = 52;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
-export function NativePassengersMap({ driverPosition, passengers }: PassengersMapProps) {
+export function NativePassengersMap({ driverPosition, passengers, height = DEFAULT_MAP_HEIGHT }: PassengersMapProps) {
   const cameraRef = useRef<CameraRef>(null);
   const reduceMotion = useReducedMotion();
   const [ready, setReady] = useState(false);
@@ -99,7 +99,7 @@ export function NativePassengersMap({ driverPosition, passengers }: PassengersMa
   const nearest = nearestPassenger(driverPosition, passengers);
 
   return (
-    <MapFrame near={false} height={MAP_HEIGHT}>
+    <MapFrame near={false} height={height}>
       <Map
         style={styles.fill}
         mapStyle={MAP_STYLE}

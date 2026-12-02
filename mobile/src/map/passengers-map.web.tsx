@@ -10,7 +10,7 @@ import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { formatDistance, nearestPassenger, type LatLng } from './proximity';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const MAP_HEIGHT = 250;
+const DEFAULT_MAP_HEIGHT = 420;
 const FIT_PADDING = { top: 64, bottom: 84, left: 40, right: 40 };
 const GLIDE_MS = 1_800;
 const PIN_WIDTH = 52;
@@ -91,7 +91,7 @@ function cameraFor(
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function PassengersMap({ driverPosition, passengers }: PassengersMapProps) {
+export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP_HEIGHT }: PassengersMapProps) {
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const driverMarkerRef = useRef<Marker | null>(null);
@@ -221,7 +221,7 @@ export function PassengersMap({ driverPosition, passengers }: PassengersMapProps
   const nearest = nearestPassenger(driverPosition, passengers);
 
   return (
-    <MapFrame near={false} height={MAP_HEIGHT}>
+    <MapFrame near={false} height={height}>
       <View ref={containerRef} style={styles.fill} nativeID="passengers-map" />
       {!hasAnyPosition && (
         <View style={styles.overlay} pointerEvents="none">

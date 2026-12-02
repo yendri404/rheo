@@ -1,6 +1,6 @@
 import { Redirect } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, Route, RouteOption, TripReport } from '../api/types';
@@ -345,14 +345,13 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         ? 'Todas las paradas confirmadas'
         : `${pending} de ${trip.passengers.length} paradas pendientes`;
 
-  const hasPassengers = trip.passengers.length > 0;
-  const passengerListMaxHeight = Math.max(180, Math.round(windowHeight * 0.36));
+  // Give the GPS map the available space between header and footer on pickup routes.
+  const mapHeight = Math.max(360, Math.round(windowHeight - 330));
 
   return (
     <ScreenLayout
       contentKey={trip.id}
-      // On pickup routes, start hugging the map when empty and rise smoothly once passengers arrive.
-      sheet={isPickupTrip && !hasPassengers ? 'content' : 'fill'}
+      sheet="fill"
       headerAlign="bottom"
       onSignOut={askSignOut}
       topStart={companySelect}
@@ -387,38 +386,14 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       {tracking === 'foreground' && (
         <Text style={styles.notice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
       )}
-      {trip.route.kind === 'pickup' && (
+      {isPickupTrip ? (
         <Animated.View entering={motion.sheetEnter} style={styles.map}>
-          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} />
+          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} height={mapHeight} />
         </Animated.View>
-      )}
-      {trip.passengers.length === 0 ? (
+      ) : trip.passengers.length === 0 ? (
         <Animated.Text entering={motion.textEnter} style={styles.empty}>
           Los pasajeros aparecerán aquí en cuanto se anoten.
         </Animated.Text>
-      ) : isPickupTrip ? (
-        <ScrollView
-          style={[
-            styles.passengerList,
-            { maxHeight: passengerListMaxHeight },
-            Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : undefined,
-          ]}
-          nestedScrollEnabled
-          showsVerticalScrollIndicator
-        >
-          {/* New passengers spring in, cancelled ones slide out, and the rest glide into place. */}
-          {trip.passengers.map((item) => (
-            <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
-              <PassengerRow
-                name={item.name}
-                address={item.address}
-                confirmed={item.confirmed}
-                loading={busy === item.userId}
-                onConfirm={() => confirmStop(item)}
-              />
-            </Animated.View>
-          ))}
-        </ScrollView>
       ) : (
         trip.passengers.map((item) => (
           <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
@@ -447,8 +422,7 @@ const styles = StyleSheet.create({
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
-  map: { marginBottom: 14 },
-  passengerList: { flexGrow: 0 },
+  map: { marginBottom: 4 },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
   savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {
