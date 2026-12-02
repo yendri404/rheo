@@ -1,5 +1,5 @@
 import { Redirect } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
@@ -7,6 +7,7 @@ import type { PassengerState } from '../api/types';
 import { DriverMap } from '../map/driver-map';
 import { useDriverProximity } from '../map/use-driver-proximity';
 import { prepareLocalNotifications } from '../notifications/local';
+import { registerForPushNotifications } from '../notifications/push';
 import { useNotificationPrompt, useTripStartedNotification } from '../notifications/use-trip-notifications';
 import { useDriverLocation } from '../realtime/use-driver-location';
 import { useOwnLocation } from '../realtime/use-own-location';
@@ -37,7 +38,12 @@ function PassengerScreen() {
   const [busy, setBusy] = useState<'join' | 'leave' | null>(null);
   const [error, setError] = useState<string | null>(null);
   useTripStartedNotification(state);
-  const notificationPrompt = useNotificationPrompt();
+  const syncWebPush = useCallback(() => {
+    registerForPushNotifications()
+      .then((pushToken) => (pushToken ? api.setPushToken(pushToken) : undefined))
+      .catch(() => {});
+  }, [api]);
+  const notificationPrompt = useNotificationPrompt(syncWebPush);
 
   async function run(kind: 'join' | 'leave', action: () => Promise<unknown>) {
     setBusy(kind);
@@ -108,7 +114,9 @@ function PassengerScreen() {
                   : joined ? 'Confirmado' : 'Usaré el transporte'}
               onPress={() => {
                 // Browsers only allow asking for notification permission from a tap like this one.
-                prepareLocalNotifications().catch(() => {});
+                prepareLocalNotifications()
+                  .then(() => syncWebPush())
+                  .catch(() => {});
                 run('join', api.joinTrip);
               }}
               disabled={!trip || joined}

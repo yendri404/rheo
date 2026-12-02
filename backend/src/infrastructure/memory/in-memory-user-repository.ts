@@ -100,6 +100,10 @@ export class InMemoryUserRepository implements UserRepository {
       .map((user) => user.pushToken!);
   }
 
+  async allPushTokens(): Promise<string[]> {
+    return [...this.#users.values()].filter((user) => user.pushToken !== null).map((user) => user.pushToken!);
+  }
+
   async #toUser({ id, email, name, address, role, companyIds }: StoredUser): Promise<User> {
     const companies: Company[] = (await this.#companies.list())
       .filter((company) => companyIds.includes(company.id))

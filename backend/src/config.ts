@@ -6,6 +6,14 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   HOST: z.string().default('0.0.0.0'),
   EXPO_ACCESS_TOKEN: z.string().optional(),
+  // Optional VAPID keys for Web Push (PWA background notifications). Generate with: npx web-push generate-vapid-keys
+  VAPID_PUBLIC_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+  VAPID_PRIVATE_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+  VAPID_SUBJECT: z.string().default('mailto:admin@rheo.app'),
+  // Daily reminder notification (default 06:30 America/Caracas).
+  REMINDER_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  REMINDER_TIME: z.string().regex(/^\d{2}:\d{2}$/, 'REMINDER_TIME must be HH:MM').default('06:30'),
+  REMINDER_TIMEZONE: z.string().min(1).default('America/Caracas'),
   // Set to "true" when the API sits behind a reverse proxy (Caddy, nginx, a PaaS router) so
   // request.ip is the real client and the login throttle does not lock everyone out together.
   TRUST_PROXY: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),

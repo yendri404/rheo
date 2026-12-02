@@ -1,11 +1,12 @@
 import { loadConfig } from './config.ts';
 import { buildApp } from './http/app.ts';
-import { ExpoPushNotifier } from './infrastructure/expo/expo-push-notifier.ts';
-import { connect, migrate } from './infrastructure/postgres/database.ts';
 import { PostgresCompanyRepository } from './infrastructure/postgres/postgres-company-repository.ts';
+import { connect, migrate } from './infrastructure/postgres/database.ts';
 import { PostgresTripRepository } from './infrastructure/postgres/postgres-trip-repository.ts';
 import { PostgresUserRepository } from './infrastructure/postgres/postgres-user-repository.ts';
+import { MultiPushNotifier } from './infrastructure/push/multi-push-notifier.ts';
 import { WsHub } from './infrastructure/realtime/ws-hub.ts';
+import { DailyReminderScheduler } from './notifications/daily-reminder.ts';
 import { TripService } from './trips/trip-service.ts';
 import { AuthService } from './users/auth-service.ts';
 
@@ -18,6 +19,14 @@ const companies = new PostgresCompanyRepository(sql);
 const hub = new WsHub();
 hub.startHeartbeat();
 
+const notifier = new MultiPushNotifier({
+  expoAccessToken: config.EXPO_ACCESS_TOKEN,
+  vapidPublicKey: config.VAPID_PUBLIC_KEY,
+  vapidPrivateKey: config.VAPID_PRIVATE_KEY,
+  vapidSubject: config.VAPID_SUBJECT,
+  onWebPushError: (error) => app.log.error({ err: error }, 'Web push notification failed'),
+});
+
 const app = await buildApp({
   users,
   companies,
@@ -26,19 +35,30 @@ const app = await buildApp({
   jwtSecret: config.JWT_SECRET,
   adminPassword: config.ADMIN_PASSWORD,
   trustProxy: config.TRUST_PROXY,
+  vapidPublicKey: config.VAPID_PUBLIC_KEY,
   logger: true,
   tripService: new TripService({
     trips: new PostgresTripRepository(sql),
     users,
     companies,
     events: hub,
-    notifier: new ExpoPushNotifier({ accessToken: config.EXPO_ACCESS_TOKEN }),
+    notifier,
     onBackgroundError: (error) => app.log.error({ err: error }, 'Push notification failed'),
   }),
 });
 
+const reminder = new DailyReminderScheduler({
+  users,
+  sender: notifier,
+  targetTime: config.REMINDER_TIME,
+  timeZone: config.REMINDER_TIMEZONE,
+  onError: (error) => app.log.error({ err: error }, 'Daily reminder failed'),
+});
+if (config.REMINDER_ENABLED) reminder.start();
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
+    reminder.close();
     await app.close();
     await sql.end({ timeout: 5 });
     process.exit(0);

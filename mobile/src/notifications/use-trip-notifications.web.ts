@@ -22,12 +22,16 @@ function currentPermission(): NotificationPermission | 'unsupported' {
 }
 
 /** Browsers only ask for notification permission from a tap, so the screen offers a button while undecided. */
-export function useNotificationPrompt(): { canAsk: boolean; ask: () => void } {
+export function useNotificationPrompt(onGranted?: () => void): { canAsk: boolean; ask: () => void } {
   const [permission, setPermission] = useState(currentPermission);
   const ask = useCallback(() => {
     prepareLocalNotifications()
       .catch(() => {})
-      .finally(() => setPermission(currentPermission()));
-  }, []);
+      .finally(() => {
+        const next = currentPermission();
+        setPermission(next);
+        if (next === 'granted') onGranted?.();
+      });
+  }, [onGranted]);
   return { canAsk: permission === 'default', ask };
 }

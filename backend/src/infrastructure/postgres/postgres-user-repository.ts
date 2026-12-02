@@ -109,6 +109,12 @@ export class PostgresUserRepository implements UserRepository {
       WHERE u.role = ${role} AND uc.company_id = ${companyId} AND u.push_token IS NOT NULL`;
     return rows.map((row) => row.push_token);
   }
+
+  async allPushTokens(): Promise<string[]> {
+    const rows = await this.#sql<{ push_token: string }[]>`
+      SELECT push_token FROM users WHERE push_token IS NOT NULL`;
+    return rows.map((row) => row.push_token);
+  }
 }
 
 /** Users with their companies (sorted by name), drivers first and then by name. */
