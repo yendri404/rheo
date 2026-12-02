@@ -57,13 +57,19 @@ export class PostgresTripRepository implements TripRepository {
     return row?.route_id ?? null;
   }
 
-  async startedRouteIdsOnDate(companyId: string, serviceDate: string, timeZone: string): Promise<string[]> {
-    const rows = await this.#sql<{ route_id: string }[]>`
-      SELECT DISTINCT route_id FROM trips
+  async latestRouteStartTimesOnDate(
+    companyId: string,
+    serviceDate: string,
+    timeZone: string,
+  ): Promise<Map<string, string>> {
+    const rows = await this.#sql<{ route_id: string; latest_time: string }[]>`
+      SELECT route_id, max(to_char(started_at AT TIME ZONE ${timeZone}, 'HH24:MI')) AS latest_time
+      FROM trips
       WHERE company_id = ${companyId}
         AND route_id IS NOT NULL
-        AND to_char(started_at AT TIME ZONE ${timeZone}, 'YYYY-MM-DD') = ${serviceDate}`;
-    return rows.map((row) => row.route_id);
+        AND to_char(started_at AT TIME ZONE ${timeZone}, 'YYYY-MM-DD') = ${serviceDate}
+      GROUP BY route_id`;
+    return new Map(rows.map((row) => [row.route_id, row.latest_time]));
   }
 
   async listRouteSignups(companyId: string, serviceDate: string): Promise<RouteSignup[]> {

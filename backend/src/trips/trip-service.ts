@@ -41,11 +41,11 @@ export class TripService {
   /** Does not check membership: callers resolve the company for the user first. */
   async state(companyId: string): Promise<TripState> {
     const clock = localClock(this.#now(), this.#timeZone);
-    const [activeTrip, lastRouteId, company, startedIds, signups] = await Promise.all([
+    const [activeTrip, lastRouteId, company, latestStartTimes, signups] = await Promise.all([
       this.#trips.findActive(companyId),
       this.#trips.lastRouteId(companyId),
       this.#companies.findById(companyId),
-      this.#trips.startedRouteIdsOnDate(companyId, clock.dateKey, this.#timeZone),
+      this.#trips.latestRouteStartTimesOnDate(companyId, clock.dateKey, this.#timeZone),
       this.#trips.listRouteSignups(companyId, clock.dateKey),
     ]);
     const routes = company?.routes ?? [];
@@ -53,7 +53,7 @@ export class TripService {
     for (const signup of signups) {
       (signupsByRoute[signup.routeId] ??= []).push(signup);
     }
-    const open = activeTrip === null ? resolveOpenRoute(routes, clock, new Set(startedIds)) : null;
+    const open = activeTrip === null ? resolveOpenRoute(routes, clock, latestStartTimes) : null;
     const openRoute = open ? { route: open, passengers: signupsByRoute[open.id] ?? [] } : null;
     return { companyId, activeTrip, nextRoute: nextRoute(routes, lastRouteId), openRoute, routes, signupsByRoute };
   }

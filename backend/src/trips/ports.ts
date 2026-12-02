@@ -29,8 +29,8 @@ export interface TripRepository {
   listActive(): Promise<ActiveTrip[]>;
   /** Route of the company's latest trip; null when it never ran one or that route was deleted. */
   lastRouteId(companyId: string): Promise<string | null>;
-  /** Ids of routes that have already had a trip started on `serviceDate` (in `timeZone`). */
-  startedRouteIdsOnDate(companyId: string, serviceDate: string, timeZone: string): Promise<string[]>;
+  /** Latest local start time (`HH:MM`) per route id for trips started on `serviceDate` (in `timeZone`). */
+  latestRouteStartTimesOnDate(companyId: string, serviceDate: string, timeZone: string): Promise<Map<string, string>>;
   /** Pre-start passenger signups for a company on `serviceDate`, ordered by join time. */
   listRouteSignups(companyId: string, serviceDate: string): Promise<RouteSignup[]>;
   /** Idempotent pre-start opt-in. Returns `trip_active` if a trip is already running in the company. */

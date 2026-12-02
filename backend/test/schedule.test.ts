@@ -42,30 +42,52 @@ describe('localClock', () => {
 describe('resolveOpenRoute', () => {
   it('opens Mañana at 06:00, Norte at 16:45, and Sur at 17:35 once each per day', () => {
     const day = '2026-12-02';
-    const noneStarted = new Set<string>();
+    const noneStarted = new Map<string, string>();
 
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '05:59' }, noneStarted)).toBeNull();
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '06:00' }, noneStarted)?.id).toBe('r-manana');
 
-    const afterManana = new Set(['r-manana']);
+    const afterManana = new Map([['r-manana', '06:45']]);
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '07:00' }, afterManana)).toBeNull();
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '16:44' }, afterManana)).toBeNull();
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '16:45' }, afterManana)?.id).toBe('r-norte');
 
-    const afterNorte = new Set(['r-manana', 'r-norte']);
+    const afterNorte = new Map([
+      ['r-manana', '06:45'],
+      ['r-norte', '17:00'],
+    ]);
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '17:34' }, afterNorte)).toBeNull();
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '17:35' }, afterNorte)?.id).toBe('r-sur');
 
     // If Norte was skipped, Sur still opens at 17:35.
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '17:35' }, afterManana)?.id).toBe('r-sur');
 
-    const afterAll = new Set(['r-manana', 'r-norte', 'r-sur']);
+    const afterAll = new Map([
+      ['r-manana', '06:45'],
+      ['r-norte', '17:00'],
+      ['r-sur', '17:50'],
+    ]);
     expect(resolveOpenRoute(ROUTES, { dateKey: day, timeKey: '21:00' }, afterAll)).toBeNull();
+  });
+
+  it('re-opens a route when its opensAt is rescheduled later than an earlier trip today', () => {
+    const day = '2026-12-02';
+    const rescheduled: Route[] = [
+      { id: 'r-manana', name: 'Mañana', kind: 'pickup', opensAt: '15:49' },
+      { id: 'r-norte', name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+      { id: 'r-sur', name: 'Sur', kind: 'dropoff', opensAt: '17:35' },
+    ];
+    // Mañana ran earlier at 07:00; rescheduling opensAt to 15:49 opens it again at 15:49.
+    expect(resolveOpenRoute(rescheduled, { dateKey: day, timeKey: '15:49' }, new Map([['r-manana', '07:00']]))?.id).toBe(
+      'r-manana',
+    );
+    // Once started at 15:50 (>= 15:49), it closes again.
+    expect(resolveOpenRoute(rescheduled, { dateKey: day, timeKey: '15:55' }, new Map([['r-manana', '15:50']]))).toBeNull();
   });
 
   it('never auto-opens routes without opensAt', () => {
     const manual: Route[] = [{ id: 'r1', name: 'Especial', kind: 'pickup', opensAt: null }];
-    expect(resolveOpenRoute(manual, { dateKey: '2026-12-02', timeKey: '12:00' }, new Set())).toBeNull();
+    expect(resolveOpenRoute(manual, { dateKey: '2026-12-02', timeKey: '12:00' }, new Map())).toBeNull();
   });
 });
 

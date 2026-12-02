@@ -42,14 +42,22 @@ export class InMemoryTripRepository implements TripRepository {
     return this.#trips.findLast((trip) => trip.companyId === companyId)?.routeId ?? null;
   }
 
-  async startedRouteIdsOnDate(companyId: string, serviceDate: string, timeZone: string): Promise<string[]> {
-    const ids = new Set<string>();
+  async latestRouteStartTimesOnDate(
+    companyId: string,
+    serviceDate: string,
+    timeZone: string,
+  ): Promise<Map<string, string>> {
+    const latest = new Map<string, string>();
     for (const trip of this.#trips) {
-      if (trip.companyId === companyId && localClock(trip.startedAt, timeZone).dateKey === serviceDate) {
-        ids.add(trip.routeId);
+      if (trip.companyId !== companyId) continue;
+      const clock = localClock(trip.startedAt, timeZone);
+      if (clock.dateKey !== serviceDate) continue;
+      const prev = latest.get(trip.routeId);
+      if (prev === undefined || clock.timeKey > prev) {
+        latest.set(trip.routeId, clock.timeKey);
       }
     }
-    return [...ids];
+    return latest;
   }
 
   async listRouteSignups(companyId: string, serviceDate: string): Promise<RouteSignup[]> {

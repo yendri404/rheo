@@ -413,7 +413,9 @@ describe.each(factories)('repository contract: %s', (_name, factory) => {
     expect(active!.passengers).toEqual([
       { userId: ana.id, name: 'ana', address: 'ana street', joinedAt: T0, confirmedAt: null },
     ]);
-    expect(await trips.startedRouteIdsOnDate(eureka.id, serviceDate, 'America/Caracas')).toEqual([manana.id]);
+    expect(await trips.latestRouteStartTimesOnDate(eureka.id, serviceDate, 'America/Caracas')).toEqual(
+      new Map([[manana.id, '08:05']]),
+    );
     expect(await trips.listRouteSignups(eureka.id, serviceDate)).toEqual([
       { routeId: norte.id, userId: ana.id, name: 'ana', address: 'ana street', joinedAt: T1 },
     ]);
