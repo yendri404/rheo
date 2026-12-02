@@ -114,6 +114,16 @@
 
   const messageFor = (error) => MESSAGES[error.code] ?? 'Ocurrió un error inesperado.';
 
+  function formatTime12h(hhmm) {
+    const [hourRaw, minuteRaw] = String(hhmm).split(':');
+    const hour24 = Number(hourRaw);
+    const minute = minuteRaw ?? '00';
+    if (!Number.isInteger(hour24) || hour24 < 0 || hour24 > 23) return hhmm;
+    const period = hour24 >= 12 ? 'p. m.' : 'a. m.';
+    const hour12 = hour24 % 12 || 12;
+    return `${hour12}:${minute} ${period}`;
+  }
+
   // ---------- views ----------
 
   function showLogin() {
@@ -331,14 +341,36 @@
       const members = state.users.filter((user) => user.companies.some((candidate) => candidate.id === company.id));
       const drivers = members.filter((user) => user.role === 'driver').length;
       const row = document.createElement('tr');
-      const routes = cell(
-        company.routes.map((route) => (route.opensAt ? `${route.name} (${route.opensAt})` : route.name)).join(' → ') || 'Sin rutas',
-        'Rutas',
-      );
-      if (company.routes.length === 0) routes.className = 'warning';
+      const routesCell = document.createElement('td');
+      routesCell.dataset.label = 'Rutas';
+      if (company.routes.length === 0) {
+        routesCell.textContent = 'Sin rutas';
+        routesCell.className = 'warning';
+      } else {
+        const chips = document.createElement('div');
+        chips.className = 'route-chip-list';
+        company.routes.forEach((route, index) => {
+          if (index > 0) {
+            const sep = document.createElement('span');
+            sep.className = 'route-chip-sep';
+            sep.textContent = '→';
+            chips.append(sep);
+          }
+          const chip = document.createElement('span');
+          chip.className = 'route-chip';
+          const routeName = document.createElement('span');
+          routeName.textContent = route.name;
+          const timeTag = document.createElement('span');
+          timeTag.className = 'route-chip-time';
+          timeTag.textContent = route.opensAt ? formatTime12h(route.opensAt) : 'Manual';
+          chip.append(routeName, timeTag);
+          chips.append(chip);
+        });
+        routesCell.append(chips);
+      }
       row.append(
         cell(company.name, 'Empresa'),
-        routes,
+        routesCell,
         cell(`${members.length - drivers} pasajeros, ${drivers} choferes`, 'Usuarios'),
         actionsCell(
           `la empresa ${company.name}`,
@@ -501,32 +533,27 @@
 
   // ---------- create / edit company ----------
 
+  function routeField(labelText, control, extra) {
+    const field = document.createElement('div');
+    field.className = 'route-field';
+    const label = document.createElement('span');
+    label.className = 'route-field-label';
+    label.textContent = labelText;
+    field.append(label, control);
+    if (extra) field.append(extra);
+    return field;
+  }
+
   /** One editable route. `id` stays on the element so the server keeps the same route when it is renamed or moved. */
   function routeRow(route) {
     const item = document.createElement('li');
     item.className = 'route-row';
     if (route?.id) item.dataset.routeId = route.id;
 
-    const name = document.createElement('input');
-    name.className = 'route-name';
-    name.maxLength = 24;
-    name.placeholder = 'Nombre de la ruta';
-    name.autocomplete = 'off';
-    name.value = route?.name ?? '';
-    name.setAttribute('aria-label', 'Nombre de la ruta');
-
-    const kind = document.createElement('select');
-    kind.className = 'route-kind';
-    kind.setAttribute('aria-label', 'Tipo de ruta');
-    for (const [value, label] of Object.entries(KIND_LABELS)) kind.add(new Option(label, value));
-    kind.value = route?.kind ?? 'pickup';
-
-    const opensAt = document.createElement('input');
-    opensAt.type = 'time';
-    opensAt.className = 'route-opens-at';
-    opensAt.value = route?.opensAt ?? '';
-    opensAt.title = 'Hora de apertura para confirmar asistencia (opcional)';
-    opensAt.setAttribute('aria-label', 'Hora de apertura (opcional)');
+    const head = document.createElement('div');
+    head.className = 'route-row-head';
+    const indexLabel = document.createElement('span');
+    indexLabel.className = 'route-index';
 
     const move = (offset) => () => {
       const sibling = offset < 0 ? item.previousElementSibling : item.nextElementSibling;
@@ -545,13 +572,71 @@
         syncRouteRows();
       }),
     );
-    item.append(name, kind, opensAt, controls);
+    head.append(indexLabel, controls);
+
+    const name = document.createElement('input');
+    name.className = 'route-name';
+    name.maxLength = 24;
+    name.placeholder = 'Ej. Mañana, Norte, Sur';
+    name.autocomplete = 'off';
+    name.value = route?.name ?? '';
+    name.setAttribute('aria-label', 'Nombre de la ruta');
+
+    const kind = document.createElement('select');
+    kind.className = 'route-kind';
+    kind.setAttribute('aria-label', 'Tipo de ruta');
+    for (const [value, label] of Object.entries(KIND_LABELS)) kind.add(new Option(label, value));
+    kind.value = route?.kind ?? 'pickup';
+
+    const opensAt = document.createElement('input');
+    opensAt.type = 'time';
+    opensAt.className = 'route-opens-at';
+    opensAt.value = route?.opensAt ?? '';
+    opensAt.setAttribute('aria-label', 'Hora de apertura');
+
+    const clearTime = document.createElement('button');
+    clearTime.type = 'button';
+    clearTime.className = 'ghost route-clear-time';
+    clearTime.textContent = 'Limpiar';
+    clearTime.setAttribute('aria-label', 'Quitar hora de apertura');
+
+    const timeWrap = document.createElement('div');
+    timeWrap.className = 'route-time-wrap';
+    timeWrap.append(opensAt, clearTime);
+
+    const timeHint = document.createElement('span');
+    timeHint.className = 'route-time-hint';
+
+    const syncTime = () => {
+      clearTime.hidden = opensAt.value === '';
+      timeHint.textContent = opensAt.value
+        ? `Abre a las ${formatTime12h(opensAt.value)} (sin notificación)`
+        : 'Solo manual (al iniciar el chofer)';
+    };
+    opensAt.addEventListener('input', syncTime);
+    opensAt.addEventListener('change', syncTime);
+    clearTime.addEventListener('click', () => {
+      opensAt.value = '';
+      syncTime();
+    });
+    syncTime();
+
+    const fields = document.createElement('div');
+    fields.className = 'route-fields';
+    fields.append(
+      routeField('Nombre', name),
+      routeField('Tipo', kind),
+      routeField('Hora de apertura', timeWrap, timeHint),
+    );
+
+    item.append(head, fields);
     return item;
   }
 
   function syncRouteRows() {
     const rows = Array.from($('c-routes').children);
     rows.forEach((row, index) => {
+      row.querySelector('.route-index').textContent = `Ruta ${index + 1}`;
       row.querySelector('.route-up').disabled = index === 0;
       row.querySelector('.route-down').disabled = index === rows.length - 1;
     });
@@ -591,6 +676,8 @@
     if (routes.some((route) => !route.name)) return 'Cada ruta necesita un nombre (o quítala de la lista).';
     const names = routes.map((route) => route.name.toLowerCase());
     if (new Set(names).size !== names.length) return 'Hay dos rutas con el mismo nombre.';
+    const times = routes.map((route) => route.opensAt).filter(Boolean);
+    if (new Set(times).size !== times.length) return 'Dos rutas no pueden tener la misma hora de apertura.';
     return null;
   }
 

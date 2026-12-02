@@ -45,7 +45,11 @@ const routes = z
   .refine((list) => {
     const ids = list.flatMap((item) => (item.id ? [item.id] : []));
     return new Set(ids).size === ids.length;
-  }, 'A route can only appear once');
+  }, 'A route can only appear once')
+  .refine((list) => {
+    const times = list.flatMap((item) => (item.opensAt ? [item.opensAt] : []));
+    return new Set(times).size === times.length;
+  }, 'Opening times must be unique within a company');
 const companyName = z.string().trim().min(1).max(60);
 const createCompanyBody = z.object({ name: companyName, routes: routes.default([]) });
 const updateCompanyBody = z

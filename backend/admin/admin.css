@@ -395,16 +395,42 @@ dialog h2 {
 }
 
 dialog.wide {
-  width: min(620px, calc(100vw - 32px));
+  width: min(720px, calc(100vw - 32px));
+}
+
+.route-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--background);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.route-chip-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.route-chip-sep {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .route-list {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   margin: 12px 0;
   padding: 0;
   list-style: none;
-  counter-reset: route;
 }
 
 .route-list:empty {
@@ -412,33 +438,64 @@ dialog.wide {
 }
 
 .route-row {
+  background: var(--background);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.route-row-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  counter-increment: route;
 }
 
-.route-row::before {
-  content: counter(route) '.';
-  width: 22px;
+.route-index {
+  font-size: 13px;
+  font-weight: 700;
   color: var(--muted);
-  font-size: 14px;
 }
 
-.route-name {
-  flex: 1 1 150px;
-  width: auto;
+.route-fields {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.1fr) minmax(175px, 1.25fr) minmax(195px, 1.2fr);
+  gap: 10px;
+  align-items: start;
 }
 
-.route-kind {
-  flex: 0 1 200px;
-  width: auto;
+.route-field {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.route-field-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.route-time-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
 
 .route-opens-at {
-  flex: 0 1 130px;
-  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.route-clear-time {
+  padding: 9px 10px;
+  font-size: 12px;
+  flex: none;
+}
+
+.route-time-hint {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .route-controls {
@@ -502,6 +559,12 @@ dialog.wide {
 
   .actions button {
     margin: 0 6px 0 0;
+  }
+}
+
+@media (max-width: 680px) {
+  .route-fields {
+    grid-template-columns: 1fr;
   }
 }
 

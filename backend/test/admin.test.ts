@@ -79,12 +79,17 @@ describe('admin access', () => {
     expect((await call('GET', '/admin/companies')).statusCode).toBe(401);
   });
 
-  it('serves the admin page', async () => {
+  it('serves the admin page and route editor assets', async () => {
     const { call } = await setup();
     const page = await call('GET', '/admin');
     expect(page.statusCode).toBe(200);
     expect(page.headers['content-type']).toContain('text/html');
     expect(page.headers['content-security-policy']).toContain("default-src 'self'");
+
+    const js = await call('GET', '/admin/admin.js');
+    expect(js.statusCode).toBe(200);
+    expect(js.body).toContain('route-opens-at');
+    expect(js.body).toContain('Hora de apertura');
   });
 });
 
@@ -386,6 +391,13 @@ describe('admin company management', () => {
       { name: 'Ok', routes: [{ ...route, opensAt: '25:00' }] },
       { name: 'Ok', routes: [{ ...route, opensAt: '6:00' }] },
       { name: 'Ok', routes: [route, { ...route, name: 'TURNO' }] },
+      {
+        name: 'Ok',
+        routes: [
+          { name: 'A', kind: 'pickup', opensAt: '06:00' },
+          { name: 'B', kind: 'dropoff', opensAt: '06:00' },
+        ],
+      },
       { name: 'Ok', routes: Array.from({ length: 21 }, (_, i) => ({ ...route, name: `R${i}` })) },
     ]) {
       const response = await call('POST', '/admin/companies', admin, payload);
