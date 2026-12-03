@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
     left: 12,
     right: 12,
     flexDirection: 'column',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 8,
   },
   nearestBtn: {
@@ -450,7 +450,7 @@ const styles = StyleSheet.create({
   nearestText: { fontFamily: fonts.bold, fontSize: 15, color: colors.dark },
   btnPressed: { opacity: 0.85 },
   recenter: {
-    alignSelf: 'center',
+    alignSelf: 'flex-start',
     backgroundColor: colors.dark,
     borderWidth: 1.5,
     borderColor: colors.white,
@@ -460,6 +460,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.25)',
   },
-  recenterSolo: { position: 'absolute', bottom: 12, alignSelf: 'center' },
+  recenterSolo: { position: 'absolute', bottom: 12, left: 12 },
   recenterText: { fontFamily: fonts.regular, fontSize: 13, color: colors.background },
 });
