@@ -209,16 +209,7 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
         </View>
       )}
       {nearest && nearestLabel ? (
-        <View style={styles.controls}>
-          <Pressable
-            onPress={() => focusOn({ kind: 'nearest' })}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-          >
-            <Text style={styles.nearestText} numberOfLines={1}>
-              {`Más cercano: ${nearestLabel} · ${formatDistance(nearest.distanceMeters)}`}
-            </Text>
-          </Pressable>
+        <View style={styles.controls} pointerEvents="box-none">
           {showAllButton && (
             <Pressable
               onPress={() => focusOn({ kind: 'all' })}
@@ -228,6 +219,15 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
               <Text style={styles.recenterText}>Ver todos</Text>
             </Pressable>
           )}
+          <Pressable
+            onPress={() => focusOn({ kind: 'nearest' })}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+          >
+            <Text style={styles.nearestText} numberOfLines={1}>
+              {`Más cercano: ${nearestLabel} · ${formatDistance(nearest.distanceMeters)}`}
+            </Text>
+          </Pressable>
         </View>
       ) : (
         hasAnyPosition &&
@@ -353,10 +353,9 @@ const styles = StyleSheet.create({
     bottom: 12,
     left: 12,
     right: 12,
-    flexDirection: 'row',
-    justifyContent: 'center',
+    flexDirection: 'column',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   nearestBtn: {
     backgroundColor: colors.accent,
@@ -364,10 +363,11 @@ const styles = StyleSheet.create({
     borderColor: colors.dark,
     borderRadius: 999,
     minHeight: 46,
+    maxWidth: '100%',
     paddingVertical: 11,
     paddingHorizontal: 18,
     justifyContent: 'center',
-    flexShrink: 1,
+    alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.28,
@@ -377,20 +377,20 @@ const styles = StyleSheet.create({
   nearestText: { fontFamily: fonts.bold, fontSize: 15, color: colors.dark },
   btnPressed: { opacity: 0.85 },
   recenter: {
+    alignSelf: 'center',
     backgroundColor: colors.dark,
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: colors.white,
     borderRadius: 999,
-    minHeight: 46,
-    paddingVertical: 11,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     justifyContent: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.28,
-    shadowRadius: 5,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
   },
   recenterSolo: { position: 'absolute', bottom: 12, alignSelf: 'center' },
-  recenterText: { fontFamily: fonts.bold, fontSize: 14, color: colors.white },
+  recenterText: { fontFamily: fonts.regular, fontSize: 13, color: colors.background },
 });
