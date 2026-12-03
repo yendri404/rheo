@@ -1,9 +1,11 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../ui/theme';
 import { MapFrame } from './map-frame';
 import type { LatLng } from './proximity';
+import type { RouteFetcher } from './use-driving-route';
 
 export type PassengerMarker = { userId: string; name: string; lat: number; lng: number };
 
@@ -11,6 +13,14 @@ export type PassengersMapProps = {
   driverPosition: LatLng | null;
   passengers: PassengerMarker[];
   height?: number | 'fill';
+  /** Removes border/radius so the map fills the entire screen behind floating controls. */
+  fullBleed?: boolean;
+  /** Floating UI overlaid at the top inside the GPS map (top bar, route header, notices). */
+  topOverlay?: ReactNode;
+  /** Floating primary action (e.g. "Terminar ruta") stacked below the map buttons inside the GPS map. */
+  bottomAction?: ReactNode;
+  /** Optional backend route fetcher (OpenRouteService free tier, cached server-side). */
+  fetchRoute?: RouteFetcher;
 };
 
 function loadNativeMap(): ComponentType<PassengersMapProps> | null {
@@ -26,9 +36,10 @@ function loadNativeMap(): ComponentType<PassengersMapProps> | null {
 const NativeMap = loadNativeMap();
 
 export function PassengersMap(props: PassengersMapProps) {
+  const insets = useSafeAreaInsets();
   if (NativeMap) return <NativeMap {...props} />;
   return (
-    <MapFrame near={false} height={props.height ?? 420}>
+    <MapFrame near={false} height={props.height ?? 420} fullBleed={props.fullBleed}>
       <View style={styles.box}>
         <Text style={styles.text}>
           {props.passengers.length > 0
@@ -37,6 +48,19 @@ export function PassengersMap(props: PassengersMapProps) {
         </Text>
         <Text style={styles.hint}>El mapa necesita un development build (no funciona en Expo Go).</Text>
       </View>
+      {props.topOverlay && (
+        <View style={[styles.topOverlay, { paddingTop: (props.fullBleed ? insets.top : 0) + 8 }]} pointerEvents="box-none">
+          {props.topOverlay}
+        </View>
+      )}
+      {props.bottomAction && (
+        <View
+          style={[styles.bottomOverlay, { bottom: (props.fullBleed ? insets.bottom : 0) + 12 }]}
+          pointerEvents="box-none"
+        >
+          {props.bottomAction}
+        </View>
+      )}
     </MapFrame>
   );
 }
@@ -45,4 +69,18 @@ const styles = StyleSheet.create({
   box: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   text: { fontFamily: fonts.bold, fontSize: 16, color: colors.dark, textAlign: 'center' },
   hint: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText, marginTop: 6, textAlign: 'center' },
+  topOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 12,
+    right: 12,
+    gap: 8,
+    zIndex: 10,
+  },
+  bottomOverlay: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 10,
+  },
 });

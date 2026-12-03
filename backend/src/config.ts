@@ -23,6 +23,17 @@ const schema = z.object({
     .optional()
     .transform((value) => (value ? value : undefined))
     .refine((value) => value === undefined || value.length >= 12, 'ADMIN_PASSWORD must be at least 12 characters'),
+  // OpenRouteService: set ORS_BASE_URL for self-hosted (e.g. http://ors:8080/ors, no key needed),
+  // or ORS_API_KEY for hosted api.openrouteservice.org (free tier: 2,000/day).
+  ORS_BASE_URL: z.string().optional().transform((v) => (v?.trim() ? v.trim() : undefined)),
+  ORS_API_KEY: z.string().optional().transform((v) => (v?.trim() ? v.trim() : undefined)),
+  // 0 = unlimited (default when self-hosting with ORS_BASE_URL); defaults to 1,800/day when using hosted ORS.
+  ORS_DAILY_CAP: z
+    .string()
+    .optional()
+    .transform((v) => (v?.trim() ? Number(v) : undefined))
+    .refine((v) => v === undefined || (Number.isInteger(v) && v >= 0), 'ORS_DAILY_CAP must be a non-negative integer'),
+  ROUTES_CACHE_TTL_MINUTES: z.coerce.number().int().positive().default(60),
 });
 
 export type Config = z.infer<typeof schema>;

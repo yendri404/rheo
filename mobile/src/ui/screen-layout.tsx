@@ -68,6 +68,56 @@ const DOT_TILE = 22;
  * without ever jumping (layout never moves it abruptly; new measurements only retarget the spring).
  * With long content the sheet scrolls over the header, which recedes (fades, shrinks, drifts up).
  */
+type TopBarProps = {
+  topStart?: ReactNode;
+  connected?: boolean;
+  onSignOut?: () => void;
+  /** Renders the bar transparently over a full-bleed map without blocking map pan gestures. */
+  floating?: boolean;
+};
+
+/** Shared top bar with optional company/API controls, offline indicator, and sign-out pill. */
+export function ScreenTopBar({ topStart, connected = true, onSignOut, floating = false }: TopBarProps) {
+  return (
+    <View
+      pointerEvents={floating ? 'box-none' : 'auto'}
+      style={[styles.topBarContent, floating && styles.topBarFloating]}
+    >
+      {(DEBUG_API || topStart) && (
+        <View style={styles.topStart} pointerEvents={floating ? 'box-none' : 'auto'}>
+          {/* Internal test builds: choose which API the app talks to. */}
+          {DEBUG_API && <ApiSettings />}
+          {topStart}
+        </View>
+      )}
+      {!connected && (
+        <Animated.Text
+          entering={motion.textEnter}
+          style={[
+            styles.offline,
+            floating && styles.offlineFloating,
+            (DEBUG_API || !!topStart) && styles.offlineCompact,
+          ]}
+        >
+          Reconectando…
+        </Animated.Text>
+      )}
+      {onSignOut && (
+        <Pressable
+          onPress={onSignOut}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Cerrar sesión"
+          style={({ pressed }) => [styles.signOut, floating && styles.signOutFloating, pressed && styles.signOutPressed]}
+        >
+          <Ionicons name="log-out-outline" size={15} color={colors.background} />
+          <Text style={styles.signOutLabel}>Cerrar sesión</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 export function ScreenLayout({
   header,
   children,
@@ -328,9 +378,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     zIndex: 2,
   },
+  topBarContent: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
+  },
+  topBarFloating: {
+    minHeight: 34,
+  },
   // Takes the free space, pushing the rest of the bar to the end; shrinks before the sign-out pill does.
   topStart: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
   offline: { fontFamily: fonts.regular, color: colors.accent, fontSize: 13, flex: 1 },
+  offlineFloating: {
+    backgroundColor: colors.danger,
+    color: colors.white,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
   offlineCompact: { flex: 0 },
   // Dark pill with an icon, as in the reference design.
   signOut: {
@@ -342,6 +411,10 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     paddingLeft: 10,
     paddingRight: 12,
+  },
+  signOutFloating: {
+    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.25)',
+    elevation: 4,
   },
   signOutPressed: { opacity: 0.75 },
   signOutLabel: { fontFamily: fonts.regular, color: colors.background, fontSize: 12 },

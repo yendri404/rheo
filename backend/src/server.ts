@@ -2,11 +2,13 @@ import { loadConfig } from './config.ts';
 import { buildApp } from './http/app.ts';
 import { PostgresCompanyRepository } from './infrastructure/postgres/postgres-company-repository.ts';
 import { connect, migrate } from './infrastructure/postgres/database.ts';
+import { PostgresRouteCacheStore } from './infrastructure/postgres/postgres-route-cache-store.ts';
 import { PostgresTripRepository } from './infrastructure/postgres/postgres-trip-repository.ts';
 import { PostgresUserRepository } from './infrastructure/postgres/postgres-user-repository.ts';
 import { MultiPushNotifier } from './infrastructure/push/multi-push-notifier.ts';
 import { WsHub } from './infrastructure/realtime/ws-hub.ts';
 import { DailyReminderScheduler } from './notifications/daily-reminder.ts';
+import { OpenRouteService } from './routing/openrouteservice.ts';
 import { RouteOpenScheduler } from './trips/route-open-scheduler.ts';
 import { TripService } from './trips/trip-service.ts';
 import { AuthService } from './users/auth-service.ts';
@@ -38,6 +40,15 @@ const tripService = new TripService({
   onBackgroundError: (error) => app.log.error({ err: error }, 'Push notification failed'),
 });
 
+const routesService = new OpenRouteService({
+  baseUrl: config.ORS_BASE_URL,
+  apiKey: config.ORS_API_KEY,
+  store: new PostgresRouteCacheStore(sql),
+  dailyCap: config.ORS_DAILY_CAP,
+  cacheTtlMs: config.ROUTES_CACHE_TTL_MINUTES * 60 * 1000,
+  onError: (error) => app.log.warn({ err: error }, 'OpenRouteService lookup failed'),
+});
+
 const app = await buildApp({
   users,
   companies,
@@ -47,6 +58,7 @@ const app = await buildApp({
   adminPassword: config.ADMIN_PASSWORD,
   trustProxy: config.TRUST_PROXY,
   vapidPublicKey: config.VAPID_PUBLIC_KEY,
+  routesService,
   logger: true,
   tripService,
 });

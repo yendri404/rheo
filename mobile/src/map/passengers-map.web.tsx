@@ -1,14 +1,17 @@
-import { Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl';
+import { Map as MapLibreMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
+import { formatDuration, routeToGeoJson } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany } from './framing';
 import { MapFrame } from './map-frame';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
+import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
@@ -166,11 +169,14 @@ function createPassengerPin(onSelect: () => void): { element: HTMLElement; updat
   return { element: wrapper, update };
 }
 
+type FitPadding = { top: number; bottom: number; left: number; right: number };
+
 function cameraFor(
   map: MapLibreMap,
   driver: LatLng | null,
   passengers: ReadonlyArray<PassengerMarker>,
   focusMode: FocusMode,
+  padding: FitPadding,
 ) {
   let framing = null;
   if (focusMode.kind === 'nearest') {
@@ -195,7 +201,7 @@ function cameraFor(
         [west, south],
         [east, north],
       ],
-      { padding: FIT_PADDING, maxZoom: CLOSE_UP_ZOOM },
+      { padding, maxZoom: CLOSE_UP_ZOOM },
     ) ?? { center: { lng: (west + east) / 2, lat: (south + north) / 2 }, zoom: CLOSE_UP_ZOOM }
   );
 }
@@ -203,7 +209,20 @@ function cameraFor(
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP_HEIGHT }: PassengersMapProps) {
+const ROUTE_SOURCE_ID = 'driving-route';
+const ROUTE_CASING_LAYER_ID = 'driving-route-casing';
+const ROUTE_LINE_LAYER_ID = 'driving-route-line';
+
+export function PassengersMap({
+  driverPosition,
+  passengers,
+  height = DEFAULT_MAP_HEIGHT,
+  fullBleed = false,
+  topOverlay,
+  bottomAction,
+  fetchRoute,
+}: PassengersMapProps) {
+  const insets = useSafeAreaInsets();
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const driverMarkerRef = useRef<Marker | null>(null);
@@ -217,8 +236,35 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
   const focusModeRef = useRef<FocusMode>({ kind: 'all' });
   const [focusMode, setFocusMode] = useState<FocusMode>({ kind: 'all' });
 
+  const fitPadding = useMemo<FitPadding>(
+    () =>
+      fullBleed
+        ? {
+            top: Math.round(insets.top) + 124,
+            bottom: Math.round(insets.bottom) + (bottomAction ? 176 : 96),
+            left: 64,
+            right: 64,
+          }
+        : FIT_PADDING,
+    [fullBleed, insets.top, insets.bottom, bottomAction],
+  );
+  const fitPaddingRef = useRef<FitPadding>(fitPadding);
+  fitPaddingRef.current = fitPadding;
+
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
+  const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
+  const routeTarget = useMemo(() => {
+    if (focusedId) {
+      const target = passengers.find((p) => p.userId === focusedId);
+      if (target) return { userId: target.userId, lat: target.lat, lng: target.lng };
+    }
+    return nearest ? { userId: nearest.passenger.userId, lat: nearest.passenger.lat, lng: nearest.passenger.lng } : null;
+  }, [focusedId, passengers, nearest]);
+  const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
+  const routeGeoJson = useMemo(() => routeToGeoJson(drivingRoute), [drivingRoute]);
+  const routeGeoJsonRef = useRef(routeGeoJson);
+  routeGeoJsonRef.current = routeGeoJson;
 
   function focusOn(mode: FocusMode) {
     focusModeRef.current = mode;
@@ -227,7 +273,7 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
     setFollowing(true);
     const map = mapRef.current;
     if (!map) return;
-    const cam = cameraFor(map, shownRef.current ?? driverPosition, passengersRef.current, mode);
+    const cam = cameraFor(map, shownRef.current ?? driverPosition, passengersRef.current, mode, fitPaddingRef.current);
     if (cam) map.easeTo({ ...cam, duration: 500 });
   }
 
@@ -251,6 +297,23 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
     map.on('style.load', () => {
       for (const layer of map.getStyle().layers ?? []) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
+      if (!map.getSource(ROUTE_SOURCE_ID)) {
+        map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: routeGeoJsonRef.current });
+        map.addLayer({
+          id: ROUTE_CASING_LAYER_ID,
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': colors.dark, 'line-width': 9, 'line-opacity': 0.85 },
+        });
+        map.addLayer({
+          id: ROUTE_LINE_LAYER_ID,
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': colors.primary, 'line-width': 5.5, 'line-opacity': 0.95 },
+        });
       }
     });
     map.on('dragstart', () => {
@@ -277,7 +340,7 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
     if (!driverMarkerRef.current) {
       driverMarkerRef.current = new Marker({ element: createDriverPin(), anchor: 'bottom' }).setLngLat(target).addTo(map);
       shownRef.current = target;
-      const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current);
+      const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
       if (cam) map.jumpTo(cam);
       return;
     }
@@ -288,7 +351,7 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
       driverMarkerRef.current.setLngLat(target);
       shownRef.current = target;
       if (followRef.current) {
-        const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current);
+        const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
         if (cam) map.jumpTo(cam);
       }
       return;
@@ -300,7 +363,7 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
       driverMarkerRef.current?.setLngLat(point);
       shownRef.current = point;
       if (followRef.current) {
-        const cam = cameraFor(map, point, passengersRef.current, focusModeRef.current);
+        const cam = cameraFor(map, point, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
         if (cam) map.jumpTo(cam);
       }
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
@@ -358,55 +421,81 @@ export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    const source = map.getSource(ROUTE_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData(routeGeoJson);
+  }, [routeGeoJson]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !followRef.current) return;
-    const cam = cameraFor(map, shownRef.current, passengers, focusModeRef.current);
+    const cam = cameraFor(map, shownRef.current, passengers, focusModeRef.current, fitPaddingRef.current);
     if (cam) map.jumpTo(cam);
   }, [passengers]);
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
+  const nearestId = nearest?.passenger.userId ?? null;
   const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
+  const nearestRouteSummary =
+    drivingRoute && nearestId && routeTargetUserId === nearestId
+      ? `${formatDistance(drivingRoute.distanceMeters)} · ${formatDuration(drivingRoute.durationSeconds)}`
+      : nearest
+        ? formatDistance(nearest.distanceMeters)
+        : null;
   const showAllButton = (focusMode.kind !== 'all' || !following) && passengers.length > 1;
+  const hasMapControls = Boolean((nearest && nearestLabel) || (hasAnyPosition && !following));
+  const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
 
   return (
-    <MapFrame near={false} height={height}>
+    <MapFrame near={false} height={height} fullBleed={fullBleed}>
       <View ref={containerRef} style={styles.fill} nativeID="passengers-map" />
       {!hasAnyPosition && (
         <View style={styles.overlay} pointerEvents="none">
           <Text style={styles.overlayText}>Esperando ubicaciones…</Text>
         </View>
       )}
-      {nearest && nearestLabel ? (
-        <View style={styles.controls} pointerEvents="box-none">
-          {showAllButton && (
-            <Pressable
-              onPress={() => focusOn({ kind: 'all' })}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-            >
-              <Text style={styles.recenterText}>Ver todos</Text>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => focusOn({ kind: 'nearest' })}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-          >
-            <Text style={styles.nearestText} numberOfLines={1}>
-              {`Más cercano: ${nearestLabel} · ${formatDistance(nearest.distanceMeters)}`}
-            </Text>
-          </Pressable>
+      {topOverlay && (
+        <View style={[styles.topOverlay, { paddingTop: (fullBleed ? insets.top : 0) + 8 }]} pointerEvents="box-none">
+          {topOverlay}
         </View>
-      ) : (
-        hasAnyPosition &&
-        !following && (
-          <Pressable
-            onPress={() => focusOn({ kind: 'all' })}
-            accessibilityRole="button"
-            style={[styles.recenter, styles.recenterSolo]}
-          >
-            <Text style={styles.recenterText}>Centrar mapa</Text>
-          </Pressable>
-        )
+      )}
+      {(hasMapControls || bottomAction) && (
+        <View style={[styles.bottomOverlay, { bottom: bottomOffset }]} pointerEvents="box-none">
+          {nearest && nearestLabel ? (
+            <View style={styles.controls} pointerEvents="box-none">
+              {showAllButton && (
+                <Pressable
+                  onPress={() => focusOn({ kind: 'all' })}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.recenterText}>Ver todos</Text>
+                </Pressable>
+              )}
+              <Pressable
+                onPress={() => focusOn({ kind: 'nearest' })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.nearestText} numberOfLines={1}>
+                  {`Más cercano: ${nearestLabel} · ${nearestRouteSummary}`}
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            hasAnyPosition &&
+            !following && (
+              <Pressable
+                onPress={() => focusOn({ kind: 'all' })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.recenterText}>Centrar mapa</Text>
+              </Pressable>
+            )
+          )}
+          {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
+        </View>
       )}
     </MapFrame>
   );
@@ -425,14 +514,31 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(234, 240, 241, 0.75)',
   },
   overlayText: { fontFamily: fonts.bold, fontSize: 15, color: colors.dark },
-  controls: {
+  topOverlay: {
     position: 'absolute',
-    bottom: 12,
+    top: 0,
+    left: 12,
+    right: 12,
+    gap: 8,
+    zIndex: 10,
+  },
+  bottomOverlay: {
+    position: 'absolute',
     left: 12,
     right: 12,
     flexDirection: 'column',
+    gap: 10,
+    zIndex: 10,
+  },
+  controls: {
+    flexDirection: 'column',
     alignItems: 'flex-start',
     gap: 8,
+  },
+  bottomAction: {
+    width: '100%',
+    borderRadius: 10,
+    boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.25)',
   },
   nearestBtn: {
     backgroundColor: colors.accent,
@@ -462,6 +568,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     boxShadow: '0px 3px 10px rgba(0, 0, 0, 0.28)',
   },
-  recenterSolo: { position: 'absolute', bottom: 12, left: 12 },
   recenterText: { fontFamily: fonts.bold, fontSize: 15, color: colors.white },
 });

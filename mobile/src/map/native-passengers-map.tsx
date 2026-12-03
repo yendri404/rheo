@@ -1,14 +1,17 @@
-import { Camera, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
+import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo, logoHeightForWidth } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
+import { formatDuration, routeToGeoJson } from './driving-route';
 import { framingFor, framingForMany, type Framing } from './framing';
 import { MapFrame } from './map-frame';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
+import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
@@ -21,7 +24,16 @@ const CARACAS: [number, number] = [-66.9146, 10.5061];
 
 type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
 
-export function NativePassengersMap({ driverPosition, passengers, height = DEFAULT_MAP_HEIGHT }: PassengersMapProps) {
+export function NativePassengersMap({
+  driverPosition,
+  passengers,
+  height = DEFAULT_MAP_HEIGHT,
+  fullBleed = false,
+  topOverlay,
+  bottomAction,
+  fetchRoute,
+}: PassengersMapProps) {
+  const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
   const reduceMotion = useReducedMotion();
   const [ready, setReady] = useState(false);
@@ -34,6 +46,21 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
   const [focusMode, setFocusMode] = useState<FocusMode>({ kind: 'all' });
   const passengersRef = useRef(passengers);
   passengersRef.current = passengers;
+
+  const fitPadding = useMemo(
+    () =>
+      fullBleed
+        ? {
+            top: Math.round(insets.top) + 124,
+            bottom: Math.round(insets.bottom) + (bottomAction ? 176 : 96),
+            left: 64,
+            right: 64,
+          }
+        : FIT_PADDING,
+    [fullBleed, insets.top, insets.bottom, bottomAction],
+  );
+  const fitPaddingRef = useRef(fitPadding);
+  fitPaddingRef.current = fitPadding;
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
@@ -59,7 +86,7 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
   function moveCamera(framing: Framing | null, duration: number) {
     const camera = cameraRef.current;
     if (!camera || !framing) return;
-    if ('bounds' in framing) camera.fitBounds(framing.bounds, { padding: FIT_PADDING, duration, easing: 'linear' });
+    if ('bounds' in framing) camera.fitBounds(framing.bounds, { padding: fitPaddingRef.current, duration, easing: 'linear' });
     else camera.easeTo({ center: framing.center, zoom: framing.zoom, duration, easing: 'linear' });
   }
 
@@ -123,6 +150,21 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
   const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
   const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
   const showAllButton = (focusMode.kind !== 'all' || !following) && passengers.length > 1;
+  const routeTarget = useMemo(() => {
+    if (focusedId) {
+      const target = passengers.find((p) => p.userId === focusedId);
+      if (target) return { userId: target.userId, lat: target.lat, lng: target.lng };
+    }
+    return nearest ? { userId: nearest.passenger.userId, lat: nearest.passenger.lat, lng: nearest.passenger.lng } : null;
+  }, [focusedId, passengers, nearest]);
+  const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
+  const routeGeoJson = useMemo(() => routeToGeoJson(drivingRoute), [drivingRoute]);
+  const nearestRouteSummary =
+    drivingRoute && nearestId && routeTargetUserId === nearestId
+      ? `${formatDistance(drivingRoute.distanceMeters)} · ${formatDuration(drivingRoute.durationSeconds)}`
+      : nearest
+        ? formatDistance(nearest.distanceMeters)
+        : null;
 
   // Render nearest and focused passengers last so their name pills sit above other markers.
   const orderedPassengers = useMemo(() => {
@@ -134,19 +176,41 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
     return [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
   }, [passengers, nearestId, focusedId]);
 
+  const hasMapControls = Boolean((nearest && nearestLabel) || (hasAnyPosition && !following));
+  const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
+
   return (
-    <MapFrame near={false} height={height}>
+    <MapFrame near={false} height={height} fullBleed={fullBleed}>
       <Map
         style={styles.fill}
         mapStyle={MAP_STYLE}
         logo={false}
         compass={false}
-        attributionPosition={{ bottom: 8, right: 8 }}
+        attributionPosition={{
+          bottom: fullBleed ? Math.round(insets.bottom) + (bottomAction ? 76 : 12) : 8,
+          right: 12,
+        }}
         dragPan
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >
         <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
+        {ready && drivingRoute && (
+          <GeoJSONSource id="driving-route" data={routeGeoJson}>
+            <Layer
+              id="driving-route-casing"
+              type="line"
+              layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+              paint={{ 'line-color': colors.dark, 'line-width': 9, 'line-opacity': 0.85 }}
+            />
+            <Layer
+              id="driving-route-line"
+              type="line"
+              layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+              paint={{ 'line-color': colors.primary, 'line-width': 5.5, 'line-opacity': 0.95 }}
+            />
+          </GeoJSONSource>
+        )}
         {orderedPassengers.map((p) => {
           const isNearest = p.userId === nearestId;
           const isFocused = p.userId === focusedId;
@@ -208,38 +272,48 @@ export function NativePassengersMap({ driverPosition, passengers, height = DEFAU
           <Text style={styles.overlayText}>Esperando ubicaciones…</Text>
         </View>
       )}
-      {nearest && nearestLabel ? (
-        <View style={styles.controls} pointerEvents="box-none">
-          {showAllButton && (
-            <Pressable
-              onPress={() => focusOn({ kind: 'all' })}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-            >
-              <Text style={styles.recenterText}>Ver todos</Text>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => focusOn({ kind: 'nearest' })}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-          >
-            <Text style={styles.nearestText} numberOfLines={1}>
-              {`Más cercano: ${nearestLabel} · ${formatDistance(nearest.distanceMeters)}`}
-            </Text>
-          </Pressable>
+      {topOverlay && (
+        <View style={[styles.topOverlay, { paddingTop: (fullBleed ? insets.top : 0) + 8 }]} pointerEvents="box-none">
+          {topOverlay}
         </View>
-      ) : (
-        hasAnyPosition &&
-        !following && (
-          <Pressable
-            onPress={() => focusOn({ kind: 'all' })}
-            accessibilityRole="button"
-            style={[styles.recenter, styles.recenterSolo]}
-          >
-            <Text style={styles.recenterText}>Centrar mapa</Text>
-          </Pressable>
-        )
+      )}
+      {(hasMapControls || bottomAction) && (
+        <View style={[styles.bottomOverlay, { bottom: bottomOffset }]} pointerEvents="box-none">
+          {nearest && nearestLabel ? (
+            <View style={styles.controls} pointerEvents="box-none">
+              {showAllButton && (
+                <Pressable
+                  onPress={() => focusOn({ kind: 'all' })}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.recenterText}>Ver todos</Text>
+                </Pressable>
+              )}
+              <Pressable
+                onPress={() => focusOn({ kind: 'nearest' })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.nearestText} numberOfLines={1}>
+                  {`Más cercano: ${nearestLabel} · ${nearestRouteSummary}`}
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            hasAnyPosition &&
+            !following && (
+              <Pressable
+                onPress={() => focusOn({ kind: 'all' })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.recenterText}>Centrar mapa</Text>
+              </Pressable>
+            )
+          )}
+          {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
+        </View>
       )}
     </MapFrame>
   );
@@ -348,14 +422,34 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(234, 240, 241, 0.75)',
   },
   overlayText: { fontFamily: fonts.bold, fontSize: 15, color: colors.dark },
-  controls: {
+  topOverlay: {
     position: 'absolute',
-    bottom: 12,
+    top: 0,
+    left: 12,
+    right: 12,
+    gap: 8,
+    zIndex: 10,
+  },
+  bottomOverlay: {
+    position: 'absolute',
     left: 12,
     right: 12,
     flexDirection: 'column',
+    gap: 10,
+    zIndex: 10,
+  },
+  controls: {
+    flexDirection: 'column',
     alignItems: 'flex-start',
     gap: 8,
+  },
+  bottomAction: {
+    width: '100%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 6,
   },
   nearestBtn: {
     backgroundColor: colors.accent,
@@ -393,6 +487,5 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 6,
   },
-  recenterSolo: { position: 'absolute', bottom: 12, left: 12 },
   recenterText: { fontFamily: fonts.bold, fontSize: 15, color: colors.white },
 });

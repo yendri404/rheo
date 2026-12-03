@@ -1,4 +1,5 @@
 import { Redirect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -22,7 +23,7 @@ import { motion } from '../ui/motion';
 import { PassengerRow } from '../ui/passenger-row';
 import { PrimaryButton } from '../ui/primary-button';
 import { RouteSelect } from '../ui/route-select';
-import { ScreenLayout } from '../ui/screen-layout';
+import { ScreenLayout, ScreenTopBar } from '../ui/screen-layout';
 import { colors, fonts } from '../ui/theme';
 
 export default function DriverRoute() {
@@ -373,43 +374,51 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
 
   if (isPickupTrip) {
     return (
-      <ScreenLayout
-        contentKey={trip.id}
-        sheet="fullscreen"
-        onSignOut={askSignOut}
-        topStart={companySelect}
-        connected={connected}
-        footer={
-          <PrimaryButton
-            label="Terminar ruta"
-            disabled={!trip.canFinish}
-            loading={busy === 'finish'}
-            onPress={() => finishTrip(trip)}
-          />
-        }
-      >
-        <View style={styles.mapHeader}>
-          <Text style={styles.mapRouteTitle} numberOfLines={1}>
-            Ruta: {trip.route.name}
-          </Text>
-          <Animated.Text key={status} entering={motion.textEnter} style={styles.mapStatus} numberOfLines={1}>
-            {status}
-          </Animated.Text>
-        </View>
-        {errorBanner}
-        {tracking === 'denied' && (
-          <Text style={styles.mapNotice} accessibilityRole="alert">
-            Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
-          </Text>
-        )}
-        {tracking === 'foreground' && (
-          <Text style={styles.mapNotice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
-        )}
-        <Animated.View entering={motion.sheetEnter} style={styles.mapFill}>
-          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} height="fill" />
-        </Animated.View>
+      <View style={styles.fullBleedRoot}>
+        <StatusBar style="dark" />
+        <PassengersMap
+          driverPosition={driverPosition}
+          passengers={waitingMarkers}
+          height="fill"
+          fullBleed
+          fetchRoute={api.drivingRoute}
+          topOverlay={
+            <>
+              <ScreenTopBar topStart={companySelect} connected={connected} onSignOut={askSignOut} floating />
+              <View style={styles.mapHeaderCard} pointerEvents="none">
+                <Text style={styles.mapRouteTitle} numberOfLines={1}>
+                  Ruta: {trip.route.name}
+                </Text>
+                <Animated.Text key={status} entering={motion.textEnter} style={styles.mapStatus} numberOfLines={1}>
+                  {status}
+                </Animated.Text>
+              </View>
+              {error && (
+                <Text style={styles.mapErrorCard} accessibilityRole="alert">
+                  {error}
+                </Text>
+              )}
+              {tracking === 'denied' && (
+                <Text style={styles.mapNoticeCard} accessibilityRole="alert">
+                  Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
+                </Text>
+              )}
+              {tracking === 'foreground' && (
+                <Text style={styles.mapNoticeCard}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
+              )}
+            </>
+          }
+          bottomAction={
+            <PrimaryButton
+              label="Terminar ruta"
+              disabled={!trip.canFinish}
+              loading={busy === 'finish'}
+              onPress={() => finishTrip(trip)}
+            />
+          }
+        />
         {dialog}
-      </ScreenLayout>
+      </View>
     );
   }
 
@@ -489,18 +498,48 @@ const styles = StyleSheet.create({
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
-  mapHeader: {
+  fullBleedRoot: { flex: 1, backgroundColor: colors.disabled },
+  mapHeaderCard: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
     gap: 10,
-    paddingHorizontal: 4,
-    marginBottom: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(234, 240, 241, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 57, 58, 0.12)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 4,
   },
-  mapRouteTitle: { fontFamily: fonts.bold, fontSize: 17, color: colors.dark, flexShrink: 1 },
+  mapRouteTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.dark, flexShrink: 1 },
   mapStatus: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, flexShrink: 1, textAlign: 'right' },
-  mapNotice: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, paddingHorizontal: 4, marginBottom: 6 },
-  mapFill: { flex: 1 },
+  mapErrorCard: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.white,
+    backgroundColor: 'rgba(181, 43, 43, 0.94)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  mapNoticeCard: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.dark,
+    backgroundColor: 'rgba(234, 240, 241, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 57, 58, 0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
   savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {

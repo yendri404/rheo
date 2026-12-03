@@ -96,3 +96,16 @@ export type TripReport = {
   finishedAt: string | null;
   passengers: TripReportPassenger[];
 };
+
+export type DrivingRoute = {
+  distanceMeters: number;
+  durationSeconds: number;
+  /** GeoJSON `[lng, lat]` coordinates along the road. */
+  coordinates: [number, number][];
+};
+
+export type DrivingRouteResponse = {
+  route: DrivingRoute | null;
+  cached: boolean;
+  reason?: 'disabled' | 'quota_exceeded' | 'unavailable';
+};

@@ -27,9 +27,34 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       # Admin panel at /admin. Leave empty to disable the panel (12+ characters when set).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ORS_BASE_URL: ${ORS_BASE_URL:-}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+      ORS_DAILY_CAP: ${ORS_DAILY_CAP:-}
+      ROUTES_CACHE_TTL_MINUTES: ${ROUTES_CACHE_TTL_MINUTES:-60}
       PORT: 3000
     ports:
       - "3000:3000"
 
+  # Self-hosted OpenRouteService (optional: start with `docker compose --profile ors up -d`).
+  # Put venezuela-latest.osm.pbf from https://download.geofabrik.de/south-america/venezuela-latest.osm.pbf
+  # into ./ors/files/venezuela-latest.osm.pbf and set ORS_BASE_URL=http://ors:8080/ors in .env.
+  ors:
+    image: openrouteservice/openrouteservice:latest
+    profiles: ["ors"]
+    restart: unless-stopped
+    environment:
+      BUILD_GRAPHS: "True"
+      JAVA_OPTS: "-Djava.awt.headless=true -server -XX:TargetSurvivorRatio=75 -XX:SurvivorRatio=64 -XX:MaxTenuringThreshold=3 -XX:+UseG1GC -Xms512m -Xmx2g"
+      ors.engine.source_file: /home/ors/files/venezuela-latest.osm.pbf
+      ors.engine.profiles.driving-car.enabled: "true"
+    volumes:
+      - ./ors/files:/home/ors/files
+      - ors-graphs:/home/ors/graphs
+      - ors-elevation:/home/ors/elevation_cache
+    ports:
+      - "127.0.0.1:8080:8080"
+
 volumes:
   db-data:
+  ors-graphs:
+  ors-elevation:

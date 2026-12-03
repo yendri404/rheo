@@ -9,6 +9,9 @@ import { AdminService } from '../admin/admin-service.ts';
 import { resolveCompany } from '../companies/access.ts';
 import type { CompanyRepository } from '../companies/company.ts';
 import { registerLocationRoutes } from '../location/location-relay.ts';
+import { OpenRouteService } from '../routing/openrouteservice.ts';
+import { InMemoryRouteCacheStore } from '../routing/route-cache.ts';
+import { registerRoutingRoutes } from '../routing/routing-routes.ts';
 import { AppError, type ErrorCode } from '../shared/app-error.ts';
 import { renderTripReportPdf } from '../trips/report-pdf.ts';
 import type { TripService } from '../trips/trip-service.ts';
@@ -38,6 +41,8 @@ export type AppDependencies = {
   trustProxy?: boolean;
   /** Public VAPID key for PWA Web Push subscriptions (optional). */
   vapidPublicKey?: string;
+  /** Optional OpenRouteService driving routes service (defaults to disabled when omitted). */
+  routesService?: OpenRouteService;
 };
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
@@ -218,6 +223,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   });
 
   registerLocationRoutes(app, { authenticate: userFromToken, tripService });
+  registerRoutingRoutes(app, {
+    authenticate: userFromToken,
+    routesService: deps.routesService ?? new OpenRouteService({ store: new InMemoryRouteCacheStore() }),
+  });
 
   if (deps.adminPassword) {
     registerAdminRoutes(app, {

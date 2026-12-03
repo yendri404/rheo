@@ -4,10 +4,10 @@ import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withTimin
 import { COLOR_TRANSITION_MS } from '../ui/motion';
 import { colors, radius } from '../ui/theme';
 
-type Props = { near: boolean; height: number | 'fill'; children: ReactNode };
+type Props = { near: boolean; height: number | 'fill'; fullBleed?: boolean; children: ReactNode };
 
 /** Map border: green normally, the ticket's yellow while the driver is near. */
-export function MapFrame({ near, height, children }: Props) {
+export function MapFrame({ near, height, fullBleed = false, children }: Props) {
   const progress = useSharedValue(near ? 1 : 0);
 
   useEffect(() => {
@@ -23,7 +23,9 @@ export function MapFrame({ near, height, children }: Props) {
     <Animated.View
       nativeID="driver-map-frame"
       accessibilityLabel={near ? 'Mapa: el chofer está cerca' : 'Mapa del recorrido del chofer'}
-      style={[styles.frame, height === 'fill' ? styles.frameFill : { height }, border]}
+      style={[
+        fullBleed ? styles.frameFullBleed : [styles.frame, height === 'fill' ? styles.frameFill : { height }, border],
+      ]}
     >
       {children}
     </Animated.View>
@@ -40,5 +42,10 @@ const styles = StyleSheet.create({
   frameFill: {
     flex: 1,
     minHeight: 260,
+  },
+  frameFullBleed: {
+    flex: 1,
+    overflow: 'hidden',
+    backgroundColor: colors.disabled,
   },
 });
