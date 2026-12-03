@@ -10,6 +10,7 @@ export type PassengerMarker = { userId: string; name: string; lat: number; lng: 
 export type PassengersMapProps = {
   driverPosition: LatLng | null;
   passengers: PassengerMarker[];
+  height?: number | 'fill';
 };
 
 function loadNativeMap(): ComponentType<PassengersMapProps> | null {
@@ -27,7 +28,7 @@ const NativeMap = loadNativeMap();
 export function PassengersMap(props: PassengersMapProps) {
   if (NativeMap) return <NativeMap {...props} />;
   return (
-    <MapFrame near={false} height={220}>
+    <MapFrame near={false} height={props.height ?? 420}>
       <View style={styles.box}>
         <Text style={styles.text}>
           {props.passengers.length > 0

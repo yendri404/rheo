@@ -29,3 +29,16 @@ test('stays quiet when a route ends or nothing is running', () => {
   assert.equal(tripStartedNotice(started, idle), null);
   assert.equal(tripStartedNotice(idle, idle), null);
 });
+
+test('stays quiet when a route opens for pre-opt-in and announces only when the driver starts it', () => {
+  const openOnly = { activeTrip: null, openRoute: { routeId: 'r1', route: { name: 'Mañana', opensAt: '06:00' }, joined: false } };
+  const openJoined = { activeTrip: null, openRoute: { routeId: 'r1', route: { name: 'Mañana', opensAt: '06:00' }, joined: true } };
+  const driverStarted = { activeTrip: { id: 't1', route: { name: 'Mañana' } }, openRoute: null };
+
+  assert.equal(tripStartedNotice(idle, openOnly), null);
+  assert.equal(tripStartedNotice(openOnly, openJoined), null);
+  assert.deepEqual(tripStartedNotice(openJoined, driverStarted), {
+    title: 'Ruta Mañana iniciada',
+    body: 'El chofer comenzó la ruta. Abre la app si vas a usar el transporte.',
+  });
+});

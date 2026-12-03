@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
@@ -42,8 +43,10 @@ type Props = {
    * - `content`: the sheet hugs its content at the bottom; the green background takes the rest,
    *   leaving room for illustrations (as in the mockup's start and finished screens). The green
    *   area is dotted here, since it is the screen's main focus.
+   * - `fullscreen`: the light sheet foreground takes the entire screen (no green header area),
+   *   giving maximum space to full-bleed views like the live GPS map.
    */
-  sheet?: 'fill' | 'content';
+  sheet?: 'fill' | 'content' | 'fullscreen';
   /** Where the header sits inside the green area. `center` is for a hero element such as the finished check; `bottom` rides just above the sheet. */
   headerAlign?: 'top' | 'center' | 'bottom';
   /** Shows the dotted green background drifting diagonally (always on with `sheet="content"`, static there unless set). */
@@ -96,6 +99,7 @@ export function ScreenLayout({
   const [shown, setShown] = useState(false);
 
   const topBarHeight = insets.top + TOP_BAR_HEIGHT;
+  const isFullscreen = sheet === 'fullscreen';
   const hugContent = sheet === 'content';
   const pinnedFooter = footerPosition === 'pinned' ? footer : null;
   const inlineFooter = footerPosition === 'inline' ? footer : null;
@@ -143,6 +147,50 @@ export function ScreenLayout({
       ],
     };
   });
+
+  if (isFullscreen) {
+    return (
+      <View style={styles.rootFullscreen}>
+        <StatusBar style="dark" />
+        <View style={[styles.topBar, styles.topBarFullscreen, { paddingTop: insets.top, height: topBarHeight }]}>
+          {(DEBUG_API || topStart) && (
+            <View style={styles.topStart}>
+              {DEBUG_API && <ApiSettings />}
+              {topStart}
+            </View>
+          )}
+          {!connected && (
+            <Animated.Text
+              entering={motion.textEnter}
+              style={[styles.offline, styles.offlineFullscreen, (DEBUG_API || !!topStart) && styles.offlineCompact]}
+            >
+              Reconectando…
+            </Animated.Text>
+          )}
+          {onSignOut && (
+            <Pressable
+              onPress={onSignOut}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Cerrar sesión"
+              style={({ pressed }) => [styles.signOut, pressed && styles.signOutPressed]}
+            >
+              <Ionicons name="log-out-outline" size={15} color={colors.background} />
+              <Text style={styles.signOutLabel}>Cerrar sesión</Text>
+            </Pressable>
+          )}
+        </View>
+        <Animated.View key={contentKey} entering={motion.sheetEnter} style={styles.fullscreenBody}>
+          {children}
+        </Animated.View>
+        {footer && (
+          <View style={[styles.footerFullscreen, { paddingBottom: insets.bottom + 14 }]}>
+            {footer}
+          </View>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.root}>
@@ -250,6 +298,15 @@ export function ScreenLayout({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.primary },
+  rootFullscreen: { flex: 1, backgroundColor: colors.background },
+  topBarFullscreen: { paddingHorizontal: 16 },
+  offlineFullscreen: { color: colors.danger },
+  fullscreenBody: { flex: 1, paddingHorizontal: 12, paddingTop: 6 },
+  footerFullscreen: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: colors.background,
+  },
   // Subtle dot grid on the green area; the sheet covers it wherever it reaches.
   dotsClip: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   // One tile larger than the screen up-left, so drifting down-right never exposes an edge.

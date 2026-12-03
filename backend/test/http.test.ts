@@ -117,7 +117,8 @@ describe('HTTP API', () => {
     expect((await call('GET', '/trips/current', passenger)).json()).toEqual({
       role: 'passenger',
       companyId: eureka.id,
-      nextRoute: { name: 'Mañana', kind: 'pickup' },
+      nextRoute: { name: 'Mañana', kind: 'pickup', opensAt: null },
+      openRoute: null,
       activeTrip: null,
     });
 
@@ -353,5 +354,56 @@ describe('realtime', () => {
     const closed = closeCode(ws);
     ws.send(JSON.stringify({ type: 'auth', token: 'garbage' }));
     expect(await closed).toBe(4401);
+  });
+
+  it('lets a passenger opt in and cancel before the driver starts, pushing updates over WS and transferring into the trip', async () => {
+    const { app, call, login, companies, ana, eureka, inEureka } = await setupApp();
+    const [manana, norte, sur] = eureka.routes;
+    await companies.update(eureka.id, {
+      routes: [
+        { id: manana!.id, name: 'Mañana', kind: 'pickup', opensAt: '00:00' },
+        { id: norte!.id, name: 'Norte', kind: 'dropoff', opensAt: null },
+        { id: sur!.id, name: 'Sur', kind: 'dropoff', opensAt: null },
+      ],
+    });
+    const driver = await login('driver@test.dev');
+    const passenger = await login('ana@test.dev');
+
+    const driverWs = await app.injectWS('/ws');
+    const initial = nextMessage(driverWs);
+    driverWs.send(JSON.stringify({ type: 'auth', token: driver, companyId: eureka.id }));
+    const initialData = (await initial).data;
+    expect(initialData.activeTrip).toBeNull();
+    expect(initialData.openRoute).toEqual({
+      routeId: manana!.id,
+      route: { name: 'Mañana', kind: 'pickup', opensAt: '00:00' },
+      passengers: [],
+    });
+
+    const onPreJoin = nextMessage(driverWs);
+    const joined = await call('POST', '/trips/current/passengers', passenger);
+    expect(joined.statusCode).toBe(200);
+    expect(joined.json()).toMatchObject({
+      activeTrip: null,
+      openRoute: { routeId: manana!.id, joined: true },
+    });
+    expect((await onPreJoin).data.openRoute.passengers).toEqual([
+      { userId: ana.id, name: 'Ana', address: 'Calle 1' },
+    ]);
+
+    const onPreLeave = nextMessage(driverWs);
+    const left = await call('DELETE', '/trips/current/passengers', passenger);
+    expect(left.statusCode).toBe(200);
+    expect(left.json().openRoute.joined).toBe(false);
+    expect((await onPreLeave).data.openRoute.passengers).toEqual([]);
+
+    await call('POST', '/trips/current/passengers', passenger);
+    const started = await call('POST', `/trips${inEureka}`, driver);
+    expect(started.statusCode).toBe(201);
+    expect(started.json().openRoute).toBeNull();
+    expect(started.json().activeTrip.passengers).toEqual([
+      { userId: ana.id, name: 'Ana', address: 'Calle 1', confirmed: false },
+    ]);
+    driverWs.terminate();
   });
 });

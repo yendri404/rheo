@@ -1,9 +1,9 @@
 import { Redirect } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
-import type { Company, DriverPassenger, DriverState, DriverTrip, Route, RouteOption, TripReport } from '../api/types';
+import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption, TripReport } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
 import { useLocalDriverPosition } from '../location/driver-position-store';
 import { useDriverTracking } from '../location/use-driver-tracking';
@@ -16,6 +16,7 @@ import { useAuthenticated, useSession } from '../session/session-context';
 import { Checkmark } from '../ui/checkmark';
 import { CompanySelect } from '../ui/company-select';
 import { useConfirm } from '../ui/confirm-dialog';
+import { formatTime12h } from '../ui/format-time';
 import { Greeting } from '../ui/greeting';
 import { motion } from '../ui/motion';
 import { PassengerRow } from '../ui/passenger-row';
@@ -66,7 +67,6 @@ function DriverScreen() {
 type CompanyTripsProps = { company: Company; companies: Company[]; onSelectCompany: (companyId: string) => void };
 
 function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps) {
-  const { height: windowHeight } = useWindowDimensions();
   const { session, api, signOut, refreshUser } = useAuthenticated();
   const { state, setState, connected, unavailable } = useTripState<DriverState>(session.token, api, {
     onUnauthorized: signOut,
@@ -137,10 +137,14 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
 
   const { confirm, dialog } = useConfirm();
 
-  async function startTrip(route: Route, routeId?: string) {
+  async function startTrip(route: RouteOption, routeId?: string) {
+    const count = route.confirmedPassengers.length;
     const ok = await confirm({
       title: `¿Empezar la ruta ${route.name}?`,
-      message: `Todos los pasajeros de ${company.name} recibirán una notificación y podrán anotarse.`,
+      message: `Todos los pasajeros de ${company.name} recibirán una notificación de que iniciaste el recorrido.`,
+      ...(count > 0
+        ? { details: [`${count} ${count === 1 ? 'pasajero ya confirmado' : 'pasajeros ya confirmados'}`] }
+        : {}),
       confirmLabel: 'Empezar',
     });
     if (ok) {
@@ -292,9 +296,10 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const nextRoute = state.nextRoute;
   const allRoutes = state.routes;
 
-  // Resolve which route is actually selected: the driver's override if set and still valid, else the cyclic next.
+  // Resolve which route is actually selected: the driver's override if set and still valid, else the open route, else the cyclic next.
   const selectedRoute: RouteOption | null =
     (selectedRouteId ? allRoutes.find((r) => r.id === selectedRouteId) : null) ??
+    (state.openRoute ? allRoutes.find((r) => r.id === state.openRoute!.routeId) : null) ??
     (nextRoute && allRoutes.find((r) => r.name === nextRoute.name && r.kind === nextRoute.kind)) ??
     allRoutes[0] ??
     null;
@@ -322,11 +327,32 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       >
         <Text style={styles.caption}>{selectedRoute ? 'Ruta a ejecutar:' : `${company.name} todavía no tiene rutas.`}</Text>
         {selectedRoute && (
-          <RouteSelect
-            routes={allRoutes}
-            selected={selectedRoute}
-            onSelect={(r) => setSelectedRouteId(r.id)}
-          />
+          <>
+            <RouteSelect
+              routes={allRoutes}
+              selected={selectedRoute}
+              onSelect={(r) => setSelectedRouteId(r.id)}
+            />
+            {selectedRoute.confirmedPassengers.length > 0 ? (
+              <View style={styles.preConfirmed}>
+                <Text style={styles.preConfirmedTitle}>
+                  Confirmados ({selectedRoute.confirmedPassengers.length})
+                </Text>
+                {selectedRoute.confirmedPassengers.map((p) => (
+                  <View key={p.userId} style={styles.preConfirmedRow}>
+                    <Text style={styles.preConfirmedName} numberOfLines={1}>{p.name}</Text>
+                    <Text style={styles.preConfirmedAddress} numberOfLines={1}>{p.address || 'Sin dirección'}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : state.openRoute?.routeId === selectedRoute.id ? (
+              <Text style={styles.preConfirmedEmpty}>Ruta abierta · Ningún pasajero confirmado todavía.</Text>
+            ) : selectedRoute.opensAt ? (
+              <Text style={styles.preConfirmedEmpty}>
+                Se abre para pasajeros a las {formatTime12h(selectedRoute.opensAt)}.
+              </Text>
+            ) : null}
+          </>
         )}
         {!selectedRoute && (
           <Text style={styles.nextRoute} numberOfLines={1} adjustsFontSizeToFit>{'—'}</Text>
@@ -345,14 +371,52 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         ? 'Todas las paradas confirmadas'
         : `${pending} de ${trip.passengers.length} paradas pendientes`;
 
-  const hasPassengers = trip.passengers.length > 0;
-  const passengerListMaxHeight = Math.max(180, Math.round(windowHeight * 0.36));
+  if (isPickupTrip) {
+    return (
+      <ScreenLayout
+        contentKey={trip.id}
+        sheet="fullscreen"
+        onSignOut={askSignOut}
+        topStart={companySelect}
+        connected={connected}
+        footer={
+          <PrimaryButton
+            label="Terminar ruta"
+            disabled={!trip.canFinish}
+            loading={busy === 'finish'}
+            onPress={() => finishTrip(trip)}
+          />
+        }
+      >
+        <View style={styles.mapHeader}>
+          <Text style={styles.mapRouteTitle} numberOfLines={1}>
+            Ruta: {trip.route.name}
+          </Text>
+          <Animated.Text key={status} entering={motion.textEnter} style={styles.mapStatus} numberOfLines={1}>
+            {status}
+          </Animated.Text>
+        </View>
+        {errorBanner}
+        {tracking === 'denied' && (
+          <Text style={styles.mapNotice} accessibilityRole="alert">
+            Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
+          </Text>
+        )}
+        {tracking === 'foreground' && (
+          <Text style={styles.mapNotice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
+        )}
+        <Animated.View entering={motion.sheetEnter} style={styles.mapFill}>
+          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} height="fill" />
+        </Animated.View>
+        {dialog}
+      </ScreenLayout>
+    );
+  }
 
   return (
     <ScreenLayout
       contentKey={trip.id}
-      // On pickup routes, start hugging the map when empty and rise smoothly once passengers arrive.
-      sheet={isPickupTrip && !hasPassengers ? 'content' : 'fill'}
+      sheet="fill"
       headerAlign="bottom"
       onSignOut={askSignOut}
       topStart={companySelect}
@@ -379,46 +443,10 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
       }
     >
       {errorBanner}
-      {tracking === 'denied' && (
-        <Text style={styles.notice} accessibilityRole="alert">
-          Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
-        </Text>
-      )}
-      {tracking === 'foreground' && (
-        <Text style={styles.notice}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
-      )}
-      {trip.route.kind === 'pickup' && (
-        <Animated.View entering={motion.sheetEnter} style={styles.map}>
-          <PassengersMap driverPosition={driverPosition} passengers={waitingMarkers} />
-        </Animated.View>
-      )}
       {trip.passengers.length === 0 ? (
         <Animated.Text entering={motion.textEnter} style={styles.empty}>
           Los pasajeros aparecerán aquí en cuanto se anoten.
         </Animated.Text>
-      ) : isPickupTrip ? (
-        <ScrollView
-          style={[
-            styles.passengerList,
-            { maxHeight: passengerListMaxHeight },
-            Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : undefined,
-          ]}
-          nestedScrollEnabled
-          showsVerticalScrollIndicator
-        >
-          {/* New passengers spring in, cancelled ones slide out, and the rest glide into place. */}
-          {trip.passengers.map((item) => (
-            <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
-              <PassengerRow
-                name={item.name}
-                address={item.address}
-                confirmed={item.confirmed}
-                loading={busy === item.userId}
-                onConfirm={() => confirmStop(item)}
-              />
-            </Animated.View>
-          ))}
-        </ScrollView>
       ) : (
         trip.passengers.map((item) => (
           <Animated.View key={item.userId} entering={motion.rowEnter} exiting={motion.rowExit} layout={motion.rowLayout}>
@@ -443,12 +471,36 @@ const styles = StyleSheet.create({
   // Translucency lives in the color: the entering animation owns opacity.
   headerStatus: { fontFamily: fonts.regular, fontSize: 15, color: 'rgba(234, 240, 241, 0.85)', marginTop: 6 },
   caption: { fontFamily: fonts.regular, fontSize: 18, color: colors.dark, marginTop: 16 },
+  preConfirmed: { marginTop: 16, gap: 6 },
+  preConfirmedTitle: { fontFamily: fonts.bold, fontSize: 13, color: colors.primary },
+  preConfirmedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.disabled,
+  },
+  preConfirmedName: { fontFamily: fonts.bold, fontSize: 14, color: colors.dark, flex: 1 },
+  preConfirmedAddress: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, flex: 1, textAlign: 'right' },
+  preConfirmedEmpty: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText, marginTop: 14 },
   // Generous bottom space mirrors the mockup's proportions (sheet ~half the screen).
   nextRoute: { fontFamily: fonts.regular, fontSize: 44, color: colors.dark, marginTop: 20, marginBottom: 120 },
   empty: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, textAlign: 'center', marginTop: 24 },
   error: { fontFamily: fonts.regular, fontSize: 14, color: colors.danger, marginBottom: 12 },
-  map: { marginBottom: 14 },
-  passengerList: { flexGrow: 0 },
+  mapHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  mapRouteTitle: { fontFamily: fonts.bold, fontSize: 17, color: colors.dark, flexShrink: 1 },
+  mapStatus: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, flexShrink: 1, textAlign: 'right' },
+  mapNotice: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, paddingHorizontal: 4, marginBottom: 6 },
+  mapFill: { flex: 1 },
   notice: { fontFamily: fonts.regular, fontSize: 14, color: colors.disabledText, marginBottom: 12 },
   savedNotice: { fontFamily: fonts.regular, fontSize: 14, color: colors.primary, textAlign: 'center', marginBottom: 12 },
   finishedIcon: {

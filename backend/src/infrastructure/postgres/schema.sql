@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS routes (
   company_id uuid NOT NULL REFERENCES companies (id) ON DELETE CASCADE,
   name       text NOT NULL,
   kind       text NOT NULL CHECK (kind IN ('pickup', 'dropoff')),
+  opens_at   text CHECK (opens_at IS NULL OR opens_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   position   integer NOT NULL
 );
 
@@ -66,8 +67,11 @@ BEGIN
   END IF;
 
   INSERT INTO companies (name) VALUES ('Eureka') RETURNING id INTO eureka;
-  INSERT INTO routes (company_id, name, kind, position)
-  VALUES (eureka, 'Mañana', 'pickup', 0), (eureka, 'Norte', 'dropoff', 1), (eureka, 'Sur', 'dropoff', 2);
+  INSERT INTO routes (company_id, name, kind, opens_at, position)
+  VALUES
+    (eureka, 'Mañana', 'pickup', '06:00', 0),
+    (eureka, 'Norte', 'dropoff', '16:45', 1),
+    (eureka, 'Sur', 'dropoff', '17:35', 2);
   INSERT INTO user_companies (user_id, company_id) SELECT id, eureka FROM users;
 
   ALTER TABLE trips
@@ -90,6 +94,20 @@ BEGIN
   ALTER TABLE trips DROP COLUMN route;
 END $$;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'routes' AND column_name = 'opens_at'
+  ) THEN
+    ALTER TABLE routes
+      ADD COLUMN opens_at text CHECK (opens_at IS NULL OR opens_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    UPDATE routes SET opens_at = '06:00' WHERE opens_at IS NULL AND lower(name) IN ('mañana', 'manana');
+    UPDATE routes SET opens_at = '16:45' WHERE opens_at IS NULL AND lower(name) = 'norte';
+    UPDATE routes SET opens_at = '17:35' WHERE opens_at IS NULL AND lower(name) = 'sur';
+  END IF;
+END $$;
+
 -- At most one active trip per company, enforced by the database even under concurrent starts.
 DROP INDEX IF EXISTS trips_one_active;
 DROP INDEX IF EXISTS trips_seq;
@@ -103,3 +121,14 @@ CREATE TABLE IF NOT EXISTS trip_passengers (
   confirmed_at timestamptz,
   PRIMARY KEY (trip_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS route_signups (
+  company_id   uuid NOT NULL REFERENCES companies (id) ON DELETE CASCADE,
+  route_id     uuid NOT NULL REFERENCES routes (id) ON DELETE CASCADE,
+  service_date text NOT NULL CHECK (service_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  user_id      uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  joined_at    timestamptz NOT NULL,
+  PRIMARY KEY (route_id, service_date, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS route_signups_company_date ON route_signups (company_id, service_date);

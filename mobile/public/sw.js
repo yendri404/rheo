@@ -4,7 +4,7 @@
 // - Hashed build assets under /_expo/static/ are immutable, so they are served cache-first.
 // - Other same-origin files (icons, manifest, map worker) are network-first with a cache fallback.
 // Bump CACHE_VERSION to drop every old cache on the next activation.
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v4';
 const CACHE_NAME = `rheo-${CACHE_VERSION}`;
 const APP_SHELL = '/';
 const PRECACHE = [APP_SHELL, '/manifest.json', '/icon-192.png', '/icon-512.png', '/badge-96.png'];
@@ -42,6 +42,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   event.respondWith(networkFirst(request));
+});
+
+// Receives Web Push notifications (e.g. 6:30 AM daily reminder or started route) even when closed.
+self.addEventListener('push', (event) => {
+  let payload = { title: 'Rheo', body: 'Tienes un aviso de transporte.' };
+  if (event.data) {
+    try {
+      payload = { ...payload, ...event.data.json() };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icon-192.png',
+      badge: '/badge-96.png',
+      data: payload.data,
+    }),
+  );
 });
 
 // Tapping a notification brings the app to the front, or opens it when no window is left.

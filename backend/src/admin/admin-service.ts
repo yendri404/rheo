@@ -21,6 +21,8 @@ type Dependencies = {
   tripService: TripService;
   /** Called after a user's role or companies change, or the user is deleted. */
   onUserChanged?: (userId: string) => void;
+  /** Called after a company's name or routes change. */
+  onCompanyChanged?: (companyId: string) => void;
 };
 
 /**
@@ -33,12 +35,14 @@ export class AdminService {
   readonly #companies: CompanyRepository;
   readonly #tripService: TripService;
   readonly #onUserChanged: (userId: string) => void;
+  readonly #onCompanyChanged: (companyId: string) => void;
 
   constructor(deps: Dependencies) {
     this.#users = deps.users;
     this.#companies = deps.companies;
     this.#tripService = deps.tripService;
     this.#onUserChanged = deps.onUserChanged ?? (() => {});
+    this.#onCompanyChanged = deps.onCompanyChanged ?? (() => {});
   }
 
   list(): Promise<UserSummary[]> {
@@ -95,6 +99,7 @@ export class AdminService {
   async updateCompany(id: string, changes: CompanyChanges): Promise<CompanyWithRoutes> {
     const updated = await this.#companies.update(id, changes);
     if (!updated) throw companyNotFound();
+    this.#onCompanyChanged(id);
     return updated;
   }
 

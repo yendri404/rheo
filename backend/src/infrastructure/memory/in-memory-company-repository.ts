@@ -53,7 +53,12 @@ export class InMemoryCompanyRepository implements CompanyRepository {
 
 function mergeRoutes(current: Route[], next: RouteInput[]): Route[] {
   const owned = new Set(current.map((route) => route.id));
-  return next.map(({ id, name, kind }) => ({ id: id !== undefined && owned.has(id) ? id : randomUUID(), name, kind }));
+  return next.map(({ id, name, kind, opensAt }) => ({
+    id: id !== undefined && owned.has(id) ? id : randomUUID(),
+    name,
+    kind,
+    opensAt: opensAt ?? null,
+  }));
 }
 
 function copy(company: CompanyWithRoutes): CompanyWithRoutes {

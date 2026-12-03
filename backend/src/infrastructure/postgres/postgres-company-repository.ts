@@ -64,7 +64,7 @@ async function select(sql: Queryable, id: string | null): Promise<CompanyWithRou
   const rows = await sql<CompanyRow[]>`
     SELECT c.id, c.name,
       COALESCE(
-        (SELECT json_agg(json_build_object('id', r.id, 'name', r.name, 'kind', r.kind) ORDER BY r.position)
+        (SELECT json_agg(json_build_object('id', r.id, 'name', r.name, 'kind', r.kind, 'opensAt', r.opens_at) ORDER BY r.position)
          FROM routes r WHERE r.company_id = c.id),
         '[]'::json
       ) AS routes
@@ -83,11 +83,12 @@ async function replaceRoutes(sql: Queryable, companyId: string, routes: RouteInp
     if (!kept.has(id)) await sql`DELETE FROM routes WHERE id = ${id}`;
   }
   for (const [position, route] of routes.entries()) {
+    const opensAt = route.opensAt ?? null;
     if (route.id !== undefined && kept.has(route.id)) {
-      await sql`UPDATE routes SET name = ${route.name}, kind = ${route.kind}, position = ${position} WHERE id = ${route.id}`;
+      await sql`UPDATE routes SET name = ${route.name}, kind = ${route.kind}, opens_at = ${opensAt}, position = ${position} WHERE id = ${route.id}`;
     } else {
       await sql`
-        INSERT INTO routes (company_id, name, kind, position) VALUES (${companyId}, ${route.name}, ${route.kind}, ${position})`;
+        INSERT INTO routes (company_id, name, kind, opens_at, position) VALUES (${companyId}, ${route.name}, ${route.kind}, ${opensAt}, ${position})`;
     }
   }
 }

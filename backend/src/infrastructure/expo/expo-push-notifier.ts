@@ -16,12 +16,21 @@ export class ExpoPushNotifier implements TripNotifier {
   }
 
   async tripStarted(routeName: string, pushTokens: string[]): Promise<void> {
-    const messages = pushTokens.map((to) => ({
-      to,
-      sound: 'default',
+    await this.send(pushTokens, {
       title: `Ruta ${routeName} iniciada`,
       body: 'El chofer comenzó la ruta. Abre la app si vas a usar el transporte.',
       data: { type: 'trip.started', route: routeName },
+    });
+  }
+
+  async send(pushTokens: string[], payload: { title: string; body: string; data?: Record<string, unknown> }): Promise<void> {
+    if (pushTokens.length === 0) return;
+    const messages = pushTokens.map((to) => ({
+      to,
+      sound: 'default',
+      title: payload.title,
+      body: payload.body,
+      data: payload.data,
     }));
 
     for (let i = 0; i < messages.length; i += MAX_MESSAGES_PER_REQUEST) {

@@ -34,6 +34,8 @@ export interface UserRepository {
   setPushToken(userId: string, token: string | null): Promise<void>;
   /** Tokens of the members of one company with that role. */
   pushTokensFor(role: Role, companyId: string): Promise<string[]>;
+  /** Every registered push token across all users (for daily reminders). */
+  allPushTokens(): Promise<string[]>;
   /** Drivers first, then passengers; each group by name. */
   list(): Promise<UserSummary[]>;
   /** Returns null for an unknown id. Throws AppError EMAIL_TAKEN if the new email belongs to someone else. */

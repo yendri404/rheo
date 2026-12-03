@@ -17,9 +17,9 @@ try {
   const eureka =
     (await companies.list()).find((company) => company.name === 'Eureka') ??
     (await companies.create('Eureka', [
-      { name: 'Mañana', kind: 'pickup' },
-      { name: 'Norte', kind: 'dropoff' },
-      { name: 'Sur', kind: 'dropoff' },
+      { name: 'Mañana', kind: 'pickup', opensAt: '06:00' },
+      { name: 'Norte', kind: 'dropoff', opensAt: '16:45' },
+      { name: 'Sur', kind: 'dropoff', opensAt: '17:35' },
     ]));
   const passwordHash = await hashPassword('carreras123');
   const seed: Omit<NewUser, 'passwordHash' | 'companyIds'>[] = [

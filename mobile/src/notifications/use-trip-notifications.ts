@@ -6,6 +6,6 @@ import type { PassengerState } from '../api/types';
  */
 export function useTripStartedNotification(_state: PassengerState | null): void {}
 
-export function useNotificationPrompt(): { canAsk: boolean; ask: () => void } {
+export function useNotificationPrompt(_onGranted?: () => void): { canAsk: boolean; ask: () => void } {
   return { canAsk: false, ask: () => {} };
 }

@@ -1,20 +1,37 @@
 import { Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany } from './framing';
 import { MapFrame } from './map-frame';
+import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
-import { formatDistance, nearestPassenger, type LatLng } from './proximity';
+import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const MAP_HEIGHT = 250;
-const FIT_PADDING = { top: 64, bottom: 84, left: 40, right: 40 };
+const DEFAULT_MAP_HEIGHT = 420;
+// Extra horizontal & top room so large passenger name pills stay inside the viewport.
+const FIT_PADDING = { top: 88, bottom: 96, left: 68, right: 68 };
 const GLIDE_MS = 1_800;
 const PIN_WIDTH = 52;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+
+type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
+
+type PassengerPinStyle = {
+  label: string;
+  fullName: string;
+  isNearest: boolean;
+  isFocused: boolean;
+  distanceText: string | null;
+};
+
+type ManagedPassengerMarker = {
+  marker: Marker;
+  update: (state: PassengerPinStyle) => void;
+};
 
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
 
@@ -23,57 +40,152 @@ function createDriverPin(): HTMLElement {
   el.setAttribute('aria-label', 'Tu ubicación');
   el.style.width = `${PIN_WIDTH}px`;
   el.style.height = `${PIN_HEIGHT}px`;
+  el.style.zIndex = '20';
+  el.style.pointerEvents = 'none';
   el.innerHTML = logoSvgHtml(PIN_WIDTH, colors.primary, colors.white);
   return el;
 }
 
-function createPassengerPin(name: string): HTMLElement {
-  const wrapper = document.createElement('div');
-  wrapper.setAttribute('aria-label', `Pasajero ${name}`);
+function createPassengerPin(onSelect: () => void): { element: HTMLElement; update: (state: PassengerPinStyle) => void } {
+  const wrapper = document.createElement('button');
+  wrapper.type = 'button';
   Object.assign(wrapper.style, {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    pointerEvents: 'none',
+    background: 'transparent',
+    border: 'none',
+    padding: '4px',
+    margin: '0',
+    cursor: 'pointer',
+    outline: 'none',
+    touchAction: 'manipulation',
+  });
+  wrapper.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onSelect();
   });
 
-  const label = document.createElement('div');
-  label.textContent = name.split(' ')[0] ?? name;
-  Object.assign(label.style, {
-    background: colors.dark,
-    color: colors.white,
+  const pill = document.createElement('div');
+  Object.assign(pill.style, {
     fontFamily: fonts.bold,
-    fontSize: '11px',
-    padding: '2px 7px',
     borderRadius: '999px',
-    marginBottom: '3px',
     whiteSpace: 'nowrap',
-    boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
+    maxWidth: '190px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    letterSpacing: '0.2px',
+    boxShadow: '0 3px 10px rgba(0, 0, 0, 0.38)',
+    transition: 'background-color 180ms ease, color 180ms ease, border-color 180ms ease',
+  });
+
+  const tail = document.createElement('div');
+  Object.assign(tail.style, {
+    width: '0',
+    height: '0',
+    borderLeft: '7px solid transparent',
+    borderRight: '7px solid transparent',
+    marginTop: '-1px',
+    marginBottom: '2px',
+    filter: 'drop-shadow(0 2px 2px rgba(0, 0, 0, 0.25))',
   });
 
   const dot = document.createElement('div');
   Object.assign(dot.style, {
-    width: '16px',
-    height: '16px',
     borderRadius: '50%',
-    background: colors.primary,
-    border: `3px solid ${colors.white}`,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.4)',
+    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.45)',
+    transition: 'background-color 180ms ease, border-color 180ms ease',
   });
 
-  wrapper.appendChild(label);
+  wrapper.appendChild(pill);
+  wrapper.appendChild(tail);
   wrapper.appendChild(dot);
-  return wrapper;
+
+  function update({ label, fullName, isNearest, isFocused, distanceText }: PassengerPinStyle) {
+    const showDistance = (isNearest || isFocused) && distanceText !== null;
+    pill.textContent = showDistance ? `${label} · ${distanceText}` : label;
+    wrapper.setAttribute(
+      'aria-label',
+      showDistance ? `Pasajero ${fullName}, a ${distanceText}` : `Pasajero ${fullName}`,
+    );
+
+    if (isNearest) {
+      Object.assign(pill.style, {
+        background: colors.accent,
+        color: colors.dark,
+        border: `2.5px solid ${colors.dark}`,
+        fontSize: '16px',
+        lineHeight: '20px',
+        padding: '6px 13px',
+      });
+      tail.style.borderTop = `8px solid ${colors.dark}`;
+      Object.assign(dot.style, {
+        width: '22px',
+        height: '22px',
+        background: colors.accent,
+        border: `3px solid ${colors.dark}`,
+      });
+      wrapper.style.zIndex = isFocused ? '16' : '12';
+    } else if (isFocused) {
+      Object.assign(pill.style, {
+        background: colors.primary,
+        color: colors.white,
+        border: `2.5px solid ${colors.white}`,
+        fontSize: '16px',
+        lineHeight: '20px',
+        padding: '6px 13px',
+      });
+      tail.style.borderTop = `8px solid ${colors.white}`;
+      Object.assign(dot.style, {
+        width: '22px',
+        height: '22px',
+        background: colors.primary,
+        border: `3px solid ${colors.white}`,
+      });
+      wrapper.style.zIndex = '15';
+    } else {
+      Object.assign(pill.style, {
+        background: colors.dark,
+        color: colors.white,
+        border: `2px solid ${colors.white}`,
+        fontSize: '15px',
+        lineHeight: '19px',
+        padding: '5px 12px',
+      });
+      tail.style.borderTop = `8px solid ${colors.white}`;
+      Object.assign(dot.style, {
+        width: '20px',
+        height: '20px',
+        background: colors.primary,
+        border: `3px solid ${colors.white}`,
+      });
+      wrapper.style.zIndex = '2';
+    }
+  }
+
+  return { element: wrapper, update };
 }
 
 function cameraFor(
   map: MapLibreMap,
   driver: LatLng | null,
   passengers: ReadonlyArray<PassengerMarker>,
-  focusMode: 'all' | 'nearest',
+  focusMode: FocusMode,
 ) {
-  const nearest = focusMode === 'nearest' ? nearestPassenger(driver, passengers) : null;
-  const framing = driver && nearest ? framingFor(driver, nearest.passenger) : framingForMany(driver, passengers);
+  let framing = null;
+  if (focusMode.kind === 'nearest') {
+    const nearest = nearestPassenger(driver, passengers);
+    framing = driver && nearest ? framingFor(driver, nearest.passenger) : framingForMany(driver, passengers);
+  } else if (focusMode.kind === 'passenger') {
+    const target = passengers.find((p) => p.userId === focusMode.userId) ?? null;
+    if (target) {
+      framing = driver ? framingFor(driver, target) : framingForMany(null, [target]);
+    } else {
+      framing = framingForMany(driver, passengers);
+    }
+  } else {
+    framing = framingForMany(driver, passengers);
+  }
   if (!framing) return null;
   if ('center' in framing) return { center: { lng: framing.center[0], lat: framing.center[1] }, zoom: framing.zoom };
   const [west, south, east, north] = framing.bounds;
@@ -91,19 +203,36 @@ function cameraFor(
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function PassengersMap({ driverPosition, passengers }: PassengersMapProps) {
+export function PassengersMap({ driverPosition, passengers, height = DEFAULT_MAP_HEIGHT }: PassengersMapProps) {
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const driverMarkerRef = useRef<Marker | null>(null);
-  const passengerMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const passengerMarkersRef = useRef<Map<string, ManagedPassengerMarker>>(new Map());
   const passengersRef = useRef<PassengerMarker[]>(passengers);
   passengersRef.current = passengers;
   const shownRef = useRef<LatLng | null>(null);
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
-  const focusModeRef = useRef<'all' | 'nearest'>('all');
-  const [focusMode, setFocusMode] = useState<'all' | 'nearest'>('all');
+  const focusModeRef = useRef<FocusMode>({ kind: 'all' });
+  const [focusMode, setFocusMode] = useState<FocusMode>({ kind: 'all' });
+
+  const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
+  const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
+
+  function focusOn(mode: FocusMode) {
+    focusModeRef.current = mode;
+    setFocusMode(mode);
+    followRef.current = true;
+    setFollowing(true);
+    const map = mapRef.current;
+    if (!map) return;
+    const cam = cameraFor(map, shownRef.current ?? driverPosition, passengersRef.current, mode);
+    if (cam) map.easeTo({ ...cam, duration: 500 });
+  }
+
+  const focusOnRef = useRef(focusOn);
+  focusOnRef.current = focusOn;
 
   useEffect(() => {
     const container = containerRef.current as unknown as HTMLElement | null;
@@ -131,7 +260,7 @@ export function PassengersMap({ driverPosition, passengers }: PassengersMapProps
     mapRef.current = map;
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-      for (const marker of passengerMarkersRef.current.values()) marker.remove();
+      for (const entry of passengerMarkersRef.current.values()) entry.marker.remove();
       passengerMarkersRef.current.clear();
       map.remove();
       mapRef.current = null;
@@ -179,80 +308,102 @@ export function PassengersMap({ driverPosition, passengers }: PassengersMapProps
     frameRef.current = requestAnimationFrame(step);
   }, [driverPosition]);
 
+  // If the driver focused a specific passenger who has since been picked up, return to showing all.
+  useEffect(() => {
+    if (focusMode.kind === 'passenger' && !passengers.some((p) => p.userId === focusMode.userId)) {
+      const next: FocusMode = { kind: 'all' };
+      focusModeRef.current = next;
+      setFocusMode(next);
+    }
+  }, [passengers, focusMode]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const activeIds = new Set(passengers.map((p) => p.userId));
-    for (const [id, marker] of passengerMarkersRef.current) {
+    for (const [id, entry] of passengerMarkersRef.current) {
       if (!activeIds.has(id)) {
-        marker.remove();
+        entry.marker.remove();
         passengerMarkersRef.current.delete(id);
       }
     }
+    const nearestId = nearest?.passenger.userId ?? null;
+    const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
+
     for (const p of passengers) {
+      const isNearest = p.userId === nearestId;
+      const isFocused = p.userId === focusedId;
+      const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
+      const pinState: PassengerPinStyle = {
+        label: labels[p.userId] ?? p.name,
+        fullName: p.name,
+        isNearest,
+        isFocused,
+        distanceText: dist,
+      };
       const existing = passengerMarkersRef.current.get(p.userId);
       if (existing) {
-        existing.setLngLat({ lng: p.lng, lat: p.lat });
+        existing.marker.setLngLat({ lng: p.lng, lat: p.lat });
+        existing.update(pinState);
       } else {
-        const marker = new Marker({ element: createPassengerPin(p.name), anchor: 'bottom' })
+        const pin = createPassengerPin(() => focusOnRef.current({ kind: 'passenger', userId: p.userId }));
+        pin.update(pinState);
+        const marker = new Marker({ element: pin.element, anchor: 'bottom' })
           .setLngLat({ lng: p.lng, lat: p.lat })
           .addTo(map);
-        passengerMarkersRef.current.set(p.userId, marker);
+        passengerMarkersRef.current.set(p.userId, { marker, update: pin.update });
       }
     }
-    if (followRef.current) {
-      const cam = cameraFor(map, shownRef.current, passengers, focusModeRef.current);
-      if (cam) map.jumpTo(cam);
-    }
+  }, [passengers, labels, nearest, driverPosition, focusMode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !followRef.current) return;
+    const cam = cameraFor(map, shownRef.current, passengers, focusModeRef.current);
+    if (cam) map.jumpTo(cam);
   }, [passengers]);
 
-  function focusOn(mode: 'all' | 'nearest') {
-    focusModeRef.current = mode;
-    setFocusMode(mode);
-    followRef.current = true;
-    setFollowing(true);
-    const map = mapRef.current;
-    if (!map) return;
-    const cam = cameraFor(map, shownRef.current ?? driverPosition, passengersRef.current, mode);
-    if (cam) map.easeTo({ ...cam, duration: 500 });
-  }
-
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
-  const nearest = nearestPassenger(driverPosition, passengers);
+  const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
+  const showAllButton = (focusMode.kind !== 'all' || !following) && passengers.length > 1;
 
   return (
-    <MapFrame near={false} height={MAP_HEIGHT}>
+    <MapFrame near={false} height={height}>
       <View ref={containerRef} style={styles.fill} nativeID="passengers-map" />
       {!hasAnyPosition && (
         <View style={styles.overlay} pointerEvents="none">
           <Text style={styles.overlayText}>Esperando ubicaciones…</Text>
         </View>
       )}
-      {nearest ? (
-        <View style={styles.controls}>
-          <Pressable
-            onPress={() => focusOn('nearest')}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-          >
-            <Text style={styles.nearestText}>
-              {`Más cercano: ${nearest.passenger.name.split(' ')[0]} · ${formatDistance(nearest.distanceMeters)}`}
-            </Text>
-          </Pressable>
-          {(focusMode === 'nearest' || !following) && passengers.length > 1 && (
+      {nearest && nearestLabel ? (
+        <View style={styles.controls} pointerEvents="box-none">
+          {showAllButton && (
             <Pressable
-              onPress={() => focusOn('all')}
+              onPress={() => focusOn({ kind: 'all' })}
               accessibilityRole="button"
               style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
             >
               <Text style={styles.recenterText}>Ver todos</Text>
             </Pressable>
           )}
+          <Pressable
+            onPress={() => focusOn({ kind: 'nearest' })}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+          >
+            <Text style={styles.nearestText} numberOfLines={1}>
+              {`Más cercano: ${nearestLabel} · ${formatDistance(nearest.distanceMeters)}`}
+            </Text>
+          </Pressable>
         </View>
       ) : (
         hasAnyPosition &&
         !following && (
-          <Pressable onPress={() => focusOn('all')} accessibilityRole="button" style={[styles.recenter, styles.recenterSolo]}>
+          <Pressable
+            onPress={() => focusOn({ kind: 'all' })}
+            accessibilityRole="button"
+            style={[styles.recenter, styles.recenterSolo]}
+          >
             <Text style={styles.recenterText}>Centrar mapa</Text>
           </Pressable>
         )
@@ -279,27 +430,38 @@ const styles = StyleSheet.create({
     bottom: 12,
     left: 12,
     right: 12,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     gap: 8,
   },
   nearestBtn: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: colors.dark,
     borderRadius: 999,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.25)',
+    minHeight: 46,
+    maxWidth: '100%',
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    boxShadow: '0px 3px 10px rgba(0, 0, 0, 0.28)',
   },
-  nearestText: { fontFamily: fonts.bold, fontSize: 13, color: colors.white },
+  nearestText: { fontFamily: fonts.bold, fontSize: 15, color: colors.dark },
   btnPressed: { opacity: 0.85 },
   recenter: {
+    alignSelf: 'flex-start',
     backgroundColor: colors.dark,
+    borderWidth: 2,
+    borderColor: colors.white,
     borderRadius: 999,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.25)',
+    minHeight: 46,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    boxShadow: '0px 3px 10px rgba(0, 0, 0, 0.28)',
   },
-  recenterSolo: { position: 'absolute', bottom: 12, alignSelf: 'center' },
-  recenterText: { fontFamily: fonts.regular, fontSize: 13, color: colors.background },
+  recenterSolo: { position: 'absolute', bottom: 12, left: 12 },
+  recenterText: { fontFamily: fonts.bold, fontSize: 15, color: colors.white },
 });

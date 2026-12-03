@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { RouteKind } from '../../companies/company.ts';
 import { AppError } from '../../shared/app-error.ts';
 import type { NewTrip, TripRepository } from '../../trips/ports.ts';
-import { sortPassengersInOrder, type ActiveTrip, type TripRecord } from '../../trips/trip.ts';
-import type { UserRepository } from '../../users/user.ts';
+import { localClock } from '../../trips/schedule.ts';
+import { sortPassengersInOrder, type ActiveTrip, type RouteSignup, type TripRecord } from '../../trips/trip.ts';
+import { isMember, type UserRepository } from '../../users/user.ts';
 
 type StoredPassenger = { userId: string; joinedAt: Date; confirmedAt: Date | null };
+type StoredSignup = { companyId: string; routeId: string; serviceDate: string; userId: string; joinedAt: Date };
 type StoredTrip = {
   id: string;
   companyId: string;
@@ -20,6 +22,7 @@ type StoredTrip = {
 /** Test and local-dev adapter. Single-threaded JS keeps every method atomic. */
 export class InMemoryTripRepository implements TripRepository {
   readonly #trips: StoredTrip[] = [];
+  readonly #signups: StoredSignup[] = [];
   readonly #users: UserRepository;
 
   constructor(users: UserRepository) {
@@ -39,9 +42,102 @@ export class InMemoryTripRepository implements TripRepository {
     return this.#trips.findLast((trip) => trip.companyId === companyId)?.routeId ?? null;
   }
 
-  async start({ companyId, route, driverId, at }: NewTrip): Promise<void> {
+  async latestRouteStartTimesOnDate(
+    companyId: string,
+    serviceDate: string,
+    timeZone: string,
+  ): Promise<Map<string, string>> {
+    const latest = new Map<string, string>();
+    for (const trip of this.#trips) {
+      if (trip.companyId !== companyId) continue;
+      const clock = localClock(trip.startedAt, timeZone);
+      if (clock.dateKey !== serviceDate) continue;
+      const prev = latest.get(trip.routeId);
+      if (prev === undefined || clock.timeKey > prev) {
+        latest.set(trip.routeId, clock.timeKey);
+      }
+    }
+    return latest;
+  }
+
+  async listRouteSignups(companyId: string, serviceDate: string): Promise<RouteSignup[]> {
+    const matching = this.#signups.filter((s) => s.companyId === companyId && s.serviceDate === serviceDate);
+    const resolved = await Promise.all(
+      matching.map(async (s) => {
+        const user = await this.#users.findById(s.userId);
+        if (!user || !isMember(user, companyId)) return null;
+        return {
+          routeId: s.routeId,
+          userId: s.userId,
+          name: user.name,
+          address: user.address,
+          joinedAt: s.joinedAt,
+        };
+      }),
+    );
+    return resolved
+      .filter((entry): entry is RouteSignup => entry !== null)
+      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime() || a.name.localeCompare(b.name));
+  }
+
+  async addRouteSignup(
+    companyId: string,
+    routeId: string,
+    serviceDate: string,
+    userId: string,
+    at: Date,
+  ): Promise<'added' | 'trip_active'> {
+    if (this.#trips.some((trip) => trip.companyId === companyId && trip.finishedAt === null)) {
+      return 'trip_active';
+    }
+    if (
+      !this.#signups.some(
+        (s) => s.companyId === companyId && s.routeId === routeId && s.serviceDate === serviceDate && s.userId === userId,
+      )
+    ) {
+      this.#signups.push({ companyId, routeId, serviceDate, userId, joinedAt: at });
+    }
+    return 'added';
+  }
+
+  async removeRouteSignup(
+    companyId: string,
+    routeId: string,
+    serviceDate: string,
+    userId: string,
+  ): Promise<'removed' | 'not_signed_up' | 'trip_active'> {
+    if (this.#trips.some((trip) => trip.companyId === companyId && trip.finishedAt === null)) {
+      return 'trip_active';
+    }
+    const index = this.#signups.findIndex(
+      (s) => s.companyId === companyId && s.routeId === routeId && s.serviceDate === serviceDate && s.userId === userId,
+    );
+    if (index === -1) return 'not_signed_up';
+    this.#signups.splice(index, 1);
+    return 'removed';
+  }
+
+  async start({ companyId, route, driverId, at, serviceDate }: NewTrip): Promise<void> {
     if (this.#trips.some((trip) => trip.companyId === companyId && trip.finishedAt === null)) {
       throw new AppError('TRIP_ALREADY_ACTIVE', 'A trip is already active.');
+    }
+    const passengers: StoredPassenger[] = [];
+    if (serviceDate) {
+      const due: { userId: string; joinedAt: Date; name: string }[] = [];
+      for (let i = this.#signups.length - 1; i >= 0; i--) {
+        const signup = this.#signups[i]!;
+        if (signup.companyId === companyId && signup.routeId === route.id && signup.serviceDate === serviceDate) {
+          this.#signups.splice(i, 1);
+          const user = await this.#users.findById(signup.userId);
+          if (user && isMember(user, companyId)) {
+            due.push({ userId: signup.userId, joinedAt: signup.joinedAt, name: user.name });
+          }
+        }
+      }
+      due.sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime() || a.name.localeCompare(b.name));
+      for (const entry of due) {
+        passengers.push({ userId: entry.userId, joinedAt: entry.joinedAt, confirmedAt: null });
+      }
     }
     this.#trips.push({
       id: randomUUID(),
@@ -51,7 +147,7 @@ export class InMemoryTripRepository implements TripRepository {
       route: { name: route.name, kind: route.kind },
       startedAt: at,
       finishedAt: null,
-      passengers: [],
+      passengers,
     });
   }
 

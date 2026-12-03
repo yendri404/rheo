@@ -94,6 +94,10 @@ export function login(email: string, password: string) {
   return request<AuthResult>('/auth/login', { method: 'POST', body: { email, password } });
 }
 
+export function fetchVapidPublicKey() {
+  return request<{ publicKey: string | null }>('/push/vapid-public-key');
+}
+
 /** A driver registered in several companies names the one they work with; everyone else omits it. */
 const inCompany = (companyId?: string) => (companyId ? `?companyId=${encodeURIComponent(companyId)}` : '');
 

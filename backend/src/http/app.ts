@@ -36,6 +36,8 @@ export type AppDependencies = {
   adminPassword?: string;
   /** Trust X-Forwarded-* headers. Only enable behind a reverse proxy you control. */
   trustProxy?: boolean;
+  /** Public VAPID key for PWA Web Push subscriptions (optional). */
+  vapidPublicKey?: string;
 };
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
@@ -70,7 +72,7 @@ const WS_FORBIDDEN = 4403;
 
 const emailField = z.string().trim().toLowerCase().pipe(z.email().max(254));
 const loginBody = z.object({ email: emailField, password: z.string().min(1).max(200) });
-const pushTokenBody = z.object({ token: z.string().min(1).max(300).nullable() });
+const pushTokenBody = z.object({ token: z.string().min(1).max(2048).nullable() });
 const passengerParams = z.object({ userId: z.uuid() });
 /** Drivers registered in several companies say which one they are working with. */
 const companyQuery = z.object({ companyId: z.uuid().optional() });
@@ -139,6 +141,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   // No self sign-up: the app is private, users are created by an administrator
   // (for now with scripts/create-user.ts; later from a web panel).
   app.get('/me', async (request) => currentUser(request));
+
+  app.get('/push/vapid-public-key', async () => ({ publicKey: deps.vapidPublicKey ?? null }));
 
   app.put('/me/push-token', async (request, reply) => {
     const user = await currentUser(request);
@@ -224,6 +228,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         tripService,
         // A changed or deleted user reconnects, so they stop watching companies they no longer belong to.
         onUserChanged: (userId) => hub.disconnectUser(userId),
+        onCompanyChanged: (companyId) => {
+          tripService.publishState(companyId).catch(() => {});
+        },
       }),
     });
   }
