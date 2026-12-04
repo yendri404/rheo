@@ -421,7 +421,9 @@ export function PassengersMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map) return;
+    // Do not gate on `map.isStyleLoaded()` — in MapLibre GL JS that returns false while map tiles
+    // are still streaming in (e.g. right after `jumpTo`), which would silently drop the route update.
     const source = map.getSource(ROUTE_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(routeGeoJson);
   }, [routeGeoJson]);
