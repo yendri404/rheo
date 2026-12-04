@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
-import { formatDuration, routeToGeoJson } from './driving-route';
+import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany } from './framing';
 import { MapFrame } from './map-frame';
 import { buildPassengerLabels } from './passenger-label';
@@ -257,7 +257,11 @@ export function PassengersMap({
     return nearest ? { userId: nearest.passenger.userId, lat: nearest.passenger.lat, lng: nearest.passenger.lng } : null;
   }, [focusedId, passengers, nearest]);
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
-  const routeGeoJson = useMemo(() => routeToGeoJson(drivingRoute), [drivingRoute]);
+  const activeRoute = useMemo(
+    () => (drivingRoute ? trimRouteToDriver(drivingRoute, driverPosition) : null),
+    [drivingRoute, driverPosition],
+  );
+  const routeGeoJson = useMemo(() => routeToGeoJson(activeRoute), [activeRoute]);
   const routeGeoJsonRef = useRef(routeGeoJson);
   routeGeoJsonRef.current = routeGeoJson;
 
@@ -411,8 +415,8 @@ export function PassengersMap({
   const nearestId = nearest?.passenger.userId ?? null;
   const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
   const nearestRouteSummary =
-    drivingRoute && nearestId && routeTargetUserId === nearestId
-      ? `${formatDistance(drivingRoute.distanceMeters)} · ${formatDuration(drivingRoute.durationSeconds)}`
+    activeRoute && nearestId && routeTargetUserId === nearestId
+      ? `${formatDistance(activeRoute.distanceMeters)} · ${formatDuration(activeRoute.durationSeconds)}`
       : nearest
         ? formatDistance(nearest.distanceMeters)
         : null;

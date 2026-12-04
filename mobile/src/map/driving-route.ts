@@ -68,6 +68,67 @@ export function formatDuration(seconds: number): string {
   return mins === 0 ? `${hours} h` : `${hours} h ${mins} min`;
 }
 
+function polylineLengthMeters(coords: ReadonlyArray<[number, number]>): number {
+  let total = 0;
+  for (let i = 0; i < coords.length - 1; i += 1) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    total += distanceMeters({ lat: a[1], lng: a[0] }, { lat: b[1], lng: b[0] });
+  }
+  return total;
+}
+
+/**
+ * Trims already-driven segments behind `driverPosition` and anchors the route start at the driver's
+ * current position, scaling remaining road distance and ETA proportionally with zero extra API calls.
+ */
+export function trimRouteToDriver(route: DrivingRoute, driverPosition: LatLng | null): DrivingRoute {
+  const coords = route.coordinates;
+  if (!driverPosition || coords.length < 2) return route;
+
+  let bestSeg = 0;
+  let bestProj: [number, number] = coords[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < coords.length - 1; i += 1) {
+    const [aLng, aLat] = coords[i]!;
+    const [bLng, bLat] = coords[i + 1]!;
+    const cosLat = Math.cos((((aLat + bLat) / 2) * Math.PI) / 180);
+    const abX = (bLng - aLng) * cosLat;
+    const abY = bLat - aLat;
+    const apX = (driverPosition.lng - aLng) * cosLat;
+    const apY = driverPosition.lat - aLat;
+    const lenSq = abX * abX + abY * abY;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, (apX * abX + apY * abY) / lenSq)) : 0;
+    const projLng = aLng + (bLng - aLng) * t;
+    const projLat = aLat + (bLat - aLat) * t;
+    const dist = distanceMeters(driverPosition, { lat: projLat, lng: projLng });
+    // Prefer the further-along segment on ties (e.g. when sitting right on a shared vertex).
+    if (dist <= bestDist) {
+      bestDist = dist;
+      bestSeg = i;
+      bestProj = [projLng, projLat];
+    }
+  }
+
+  const trimmed: [number, number][] = [[driverPosition.lng, driverPosition.lat]];
+  if (bestDist > 5) trimmed.push(bestProj);
+  for (let i = bestSeg + 1; i < coords.length; i += 1) {
+    trimmed.push(coords[i]!);
+  }
+  if (trimmed.length < 2) trimmed.push(coords[coords.length - 1]!);
+
+  const remainingMeters = Math.round(polylineLengthMeters(trimmed));
+  const ratio = route.distanceMeters > 0 ? Math.min(1, remainingMeters / route.distanceMeters) : 0;
+  const remainingSeconds = Math.round(route.durationSeconds * ratio);
+
+  return {
+    distanceMeters: remainingMeters,
+    durationSeconds: remainingSeconds,
+    coordinates: trimmed,
+  };
+}
+
 /** Converts a `DrivingRoute` into a GeoJSON FeatureCollection for MapLibre (native and web). */
 export function routeToGeoJson(route: DrivingRoute | null): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   if (!route || route.coordinates.length < 2) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatDuration, shouldRefreshRoute, type LastRouteSnapshot } from './driving-route.ts';
+import { formatDuration, shouldRefreshRoute, trimRouteToDriver, type LastRouteSnapshot } from './driving-route.ts';
 
 const ORIGIN = { lat: 10.5061, lng: -66.9146 };
 const DEST = { userId: 'u1', lat: 10.512, lng: -66.908 };
@@ -53,5 +53,26 @@ describe('formatDuration', () => {
     assert.equal(formatDuration(240), '4 min');
     assert.equal(formatDuration(3600), '1 h');
     assert.equal(formatDuration(4320), '1 h 12 min');
+  });
+});
+
+describe('trimRouteToDriver', () => {
+  it('drops passed segments behind the driver and scales remaining distance and ETA', () => {
+    const route = {
+      distanceMeters: 1000,
+      durationSeconds: 120,
+      coordinates: [
+        [-66.9146, 10.5061],
+        [-66.91, 10.5061],
+        [-66.9054, 10.5061],
+      ] as [number, number][],
+    };
+    // Driver is halfway along the route (right at the middle vertex)
+    const trimmed = trimRouteToDriver(route, { lat: 10.5061, lng: -66.91 });
+    assert.equal(trimmed.coordinates[0]![0], -66.91);
+    assert.equal(trimmed.coordinates[0]![1], 10.5061);
+    assert.equal(trimmed.coordinates.length, 2);
+    assert.ok(trimmed.distanceMeters > 450 && trimmed.distanceMeters < 550);
+    assert.ok(trimmed.durationSeconds >= 50 && trimmed.durationSeconds <= 70);
   });
 });
