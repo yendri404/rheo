@@ -14,8 +14,6 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
 /** Points around the framed markers; the Rheo van sits ~41pt above its wheels. */
 const FIT_PADDING = { top: 64, bottom: 48, left: 40, right: 40 };
-/** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
-const GLIDE_MS = 1_800;
 /** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
 const PIN_WIDTH = 56;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
@@ -35,7 +33,6 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
   // Where the pin is drawn right now (it trails `position` while gliding).
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
-  const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const selfRef = useRef(self);
@@ -53,31 +50,13 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
     else camera.easeTo({ center: framing.center, zoom: framing.zoom, duration, easing: 'linear' });
   }
 
-  // Glide the pin to each new fix; the camera follows with the same duration so both stay in step.
+  // Snap the pin instantaneously to each new fix so reopens never glide across buildings.
   useEffect(() => {
     if (!position) return;
     const target = { lat: position.lat, lng: position.lng };
-    const from = shownRef.current;
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-
-    if (!from || reduceMotion) {
-      show(target);
-      if (followRef.current) moveCamera(framingFor(target, selfRef.current), 0);
-      return;
-    }
-    if (followRef.current) moveCamera(framingFor(target, selfRef.current), GLIDE_MS);
-    const startedAt = Date.now();
-    const step = () => {
-      const t = Math.min(1, (Date.now() - startedAt) / GLIDE_MS);
-      show({ lat: from.lat + (target.lat - from.lat) * t, lng: from.lng + (target.lng - from.lng) * t });
-      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
-    };
-    frameRef.current = requestAnimationFrame(step);
-  }, [position, reduceMotion]);
-
-  useEffect(() => () => {
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-  }, []);
+    show(target);
+    if (followRef.current) moveCamera(framingFor(target, selfRef.current), 0);
+  }, [position]);
 
   // Re-frame when the passenger moves (the driver may be standing still between two fixes) and once
   // the map is ready (camera moves sent before that were dropped).

@@ -29,7 +29,23 @@ type DriverState = {
   } | null;
 };
 
+// Normalize negative numeric values (`--lng -66.9146` -> `--lng=-66.9146`) so Node's parseArgs
+// does not misread a negative longitude/latitude as another CLI flag.
+const rawArgs = process.argv.slice(2);
+const normalizedArgs: string[] = [];
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const arg = rawArgs[i]!;
+  const next = rawArgs[i + 1];
+  if ((arg === '--lat' || arg === '--lng') && next !== undefined && /^-\d/.test(next)) {
+    normalizedArgs.push(`${arg}=${next}`);
+    i += 1;
+  } else {
+    normalizedArgs.push(arg);
+  }
+}
+
 const { values } = parseArgs({
+  args: normalizedArgs,
   options: {
     api: { type: 'string', default: 'http://localhost:3000' },
     email: { type: 'string', default: 'chofer@carreras.dev' },

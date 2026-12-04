@@ -17,7 +17,6 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 // Extra horizontal & top room so large passenger name pills stay inside the viewport.
 const FIT_PADDING = { top: 88, bottom: 96, left: 68, right: 68 };
-const GLIDE_MS = 1_800;
 const PIN_WIDTH = 52;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
 
@@ -206,9 +205,6 @@ function cameraFor(
   );
 }
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
 const ROUTE_SOURCE_ID = 'driving-route';
 const ROUTE_CASING_LAYER_ID = 'driving-route-casing';
 const ROUTE_LINE_LAYER_ID = 'driving-route-line';
@@ -230,7 +226,6 @@ export function PassengersMap({
   const passengersRef = useRef<PassengerMarker[]>(passengers);
   passengersRef.current = passengers;
   const shownRef = useRef<LatLng | null>(null);
-  const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const focusModeRef = useRef<FocusMode>({ kind: 'all' });
@@ -322,7 +317,6 @@ export function PassengersMap({
     });
     mapRef.current = map;
     return () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       for (const entry of passengerMarkersRef.current.values()) entry.marker.remove();
       passengerMarkersRef.current.clear();
       map.remove();
@@ -339,36 +333,14 @@ export function PassengersMap({
 
     if (!driverMarkerRef.current) {
       driverMarkerRef.current = new Marker({ element: createDriverPin(), anchor: 'bottom' }).setLngLat(target).addTo(map);
-      shownRef.current = target;
+    } else {
+      driverMarkerRef.current.setLngLat(target);
+    }
+    shownRef.current = target;
+    if (followRef.current) {
       const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
       if (cam) map.jumpTo(cam);
-      return;
     }
-
-    const from = shownRef.current ?? target;
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-    if (prefersReducedMotion()) {
-      driverMarkerRef.current.setLngLat(target);
-      shownRef.current = target;
-      if (followRef.current) {
-        const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
-        if (cam) map.jumpTo(cam);
-      }
-      return;
-    }
-    const startedAt = performance.now();
-    const step = (time: number) => {
-      const t = Math.min(1, (time - startedAt) / GLIDE_MS);
-      const point = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
-      driverMarkerRef.current?.setLngLat(point);
-      shownRef.current = point;
-      if (followRef.current) {
-        const cam = cameraFor(map, point, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
-        if (cam) map.jumpTo(cam);
-      }
-      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
-    };
-    frameRef.current = requestAnimationFrame(step);
   }, [driverPosition]);
 
   // If the driver focused a specific passenger who has since been picked up, return to showing all.
