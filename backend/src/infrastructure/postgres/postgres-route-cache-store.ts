@@ -8,8 +8,8 @@ type CacheRow = {
 };
 
 /**
- * Persistent Postgres backing for route caching and monthly Google Routes API usage.
- * Keeps the free-tier monthly counter intact across restarts and shares cached routes across trips.
+ * Persistent Postgres cache for quantized driving routes (`driving_route_cache`).
+ * Survives restarts and shares cached road geometry across all trips and drivers.
  */
 export class PostgresRouteCacheStore implements RouteCacheStore {
   readonly #sql: Sql;
@@ -47,28 +47,5 @@ export class PostgresRouteCacheStore implements RouteCacheStore {
         expires_at = EXCLUDED.expires_at,
         created_at = now()
     `;
-  }
-
-  async tryConsumeQuota(service: string, period: string, cap: number): Promise<boolean> {
-    if (cap <= 0) return false;
-    const rows = await this.#sql<{ request_count: number }[]>`
-      INSERT INTO api_quota_usage (service, period, request_count)
-      VALUES (${service}, ${period}, 1)
-      ON CONFLICT (service, period) DO UPDATE
-        SET request_count = api_quota_usage.request_count + 1
-        WHERE api_quota_usage.request_count < ${cap}
-      RETURNING request_count
-    `;
-    return rows.length > 0;
-  }
-
-  async getUsage(service: string, period: string): Promise<number> {
-    const rows = await this.#sql<{ request_count: number }[]>`
-      SELECT request_count
-      FROM api_quota_usage
-      WHERE service = ${service} AND period = ${period}
-      LIMIT 1
-    `;
-    return rows[0]?.request_count ?? 0;
   }
 }

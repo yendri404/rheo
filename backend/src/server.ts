@@ -8,7 +8,7 @@ import { PostgresUserRepository } from './infrastructure/postgres/postgres-user-
 import { MultiPushNotifier } from './infrastructure/push/multi-push-notifier.ts';
 import { WsHub } from './infrastructure/realtime/ws-hub.ts';
 import { DailyReminderScheduler } from './notifications/daily-reminder.ts';
-import { OpenRouteService } from './routing/openrouteservice.ts';
+import { DrivingRouteService } from './routing/driving-route-service.ts';
 import { RouteOpenScheduler } from './trips/route-open-scheduler.ts';
 import { TripService } from './trips/trip-service.ts';
 import { AuthService } from './users/auth-service.ts';
@@ -40,13 +40,13 @@ const tripService = new TripService({
   onBackgroundError: (error) => app.log.error({ err: error }, 'Push notification failed'),
 });
 
-const routesService = new OpenRouteService({
-  baseUrl: config.ORS_BASE_URL,
-  apiKey: config.ORS_API_KEY,
+const routesService = new DrivingRouteService({
+  enabled: config.ROUTING_ENABLED,
+  osrmBaseUrl: config.OSRM_BASE_URL,
+  valhallaUrl: config.VALHALLA_URL,
   store: new PostgresRouteCacheStore(sql),
-  dailyCap: config.ORS_DAILY_CAP,
   cacheTtlMs: config.ROUTES_CACHE_TTL_MINUTES * 60 * 1000,
-  onError: (error) => app.log.warn({ err: error }, 'OpenRouteService lookup failed'),
+  onError: (error) => app.log.warn({ err: error }, 'Driving route lookup failed'),
 });
 
 const app = await buildApp({

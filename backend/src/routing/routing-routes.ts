@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../shared/app-error.ts';
 import type { User } from '../users/user.ts';
-import type { OpenRouteService } from './openrouteservice.ts';
+import type { DrivingRouteService } from './driving-route-service.ts';
 
 const latLng = z.object({
   lat: z.number().min(-90).max(90),
@@ -18,7 +18,7 @@ export function registerRoutingRoutes(
   app: FastifyInstance,
   deps: {
     authenticate: (token: string) => Promise<User>;
-    routesService: OpenRouteService;
+    routesService: DrivingRouteService;
   },
 ): void {
   app.post('/routing/driving', async (request) => {

@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS route_signups (
 
 CREATE INDEX IF NOT EXISTS route_signups_company_date ON route_signups (company_id, service_date);
 
--- Cached driving polylines (OpenRouteService free tier), keyed by quantized origin->destination.
+-- Cached driving polylines (OSRM + Valhalla fallback), keyed by quantized origin->destination.
 CREATE TABLE IF NOT EXISTS driving_route_cache (
   cache_key        text PRIMARY KEY,
   distance_meters  integer NOT NULL,
@@ -144,11 +144,3 @@ CREATE TABLE IF NOT EXISTS driving_route_cache (
 );
 
 CREATE INDEX IF NOT EXISTS driving_route_cache_expires ON driving_route_cache (expires_at);
-
--- Persistent quota counter enforcing free-tier API caps (daily or monthly) across server restarts.
-CREATE TABLE IF NOT EXISTS api_quota_usage (
-  service       text NOT NULL,
-  period        text NOT NULL,
-  request_count integer NOT NULL DEFAULT 0,
-  PRIMARY KEY (service, period)
-);

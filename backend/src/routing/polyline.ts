@@ -1,10 +1,10 @@
 export type LatLng = { lat: number; lng: number };
 
 /**
- * Decodes a Google Encoded Polyline string into GeoJSON `[lng, lat]` coordinates.
- * Algorithm: https://developers.google.com/maps/documentation/utilities/polylinealgorithm
+ * Decodes an Encoded Polyline string into GeoJSON `[lng, lat]` coordinates.
+ * Use `precision = 1e5` for Google/OSRM polyline5 and `precision = 1e6` for Valhalla polyline6.
  */
-export function decodePolyline(encoded: string): [number, number][] {
+export function decodePolyline(encoded: string, precision = 1e5): [number, number][] {
   const coords: [number, number][] = [];
   let index = 0;
   let lat = 0;
@@ -32,7 +32,7 @@ export function decodePolyline(encoded: string): [number, number][] {
     const dLng = result & 1 ? ~(result >> 1) : result >> 1;
     lng += dLng;
 
-    coords.push([lng / 1e5, lat / 1e5]);
+    coords.push([lng / precision, lat / precision]);
   }
 
   return coords;

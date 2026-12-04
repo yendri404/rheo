@@ -19,7 +19,7 @@ export type PassengersMapProps = {
   topOverlay?: ReactNode;
   /** Floating primary action (e.g. "Terminar ruta") stacked below the map buttons inside the GPS map. */
   bottomAction?: ReactNode;
-  /** Optional backend route fetcher (OpenRouteService free tier, cached server-side). */
+  /** Optional backend route fetcher (OSRM + Valhalla fallback, cached server-side). */
   fetchRoute?: RouteFetcher;
 };
 
