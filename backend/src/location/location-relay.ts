@@ -81,11 +81,13 @@ export class LocationRelay {
     socket.on('close', () => this.#clients.delete(client));
     if (user.role === 'driver') {
       socket.on('message', (raw) => {
-        this.#onPosition(user, raw.toString()).catch(() => {});
+        this.#onPosition(user, raw.toString(), socket).catch(() => {});
       });
-      // Replay the latest positions of waiting passengers so the driver sees them right away.
+      // Replay the latest positions of waiting passengers (and any existing driver position from another session).
       for (const trip of await this.#tripService.activeTrips()) {
         if (!drives(trip, user)) continue;
+        const lastDriver = this.#last.get(trip.id);
+        if (lastDriver) send(client, lastDriver);
         const byPassenger = this.#passengerLast.get(trip.id);
         if (!byPassenger) continue;
         for (const [userId, pos] of byPassenger) {
@@ -132,7 +134,7 @@ export class LocationRelay {
   }
 
   /** Shared by the WebSocket and the HTTP endpoint the phone uses while the app is in the background. */
-  async report(driver: User, position: PositionReport): Promise<ReportOutcome> {
+  async report(driver: User, position: PositionReport, senderSocket?: WebSocket): Promise<ReportOutcome> {
     const now = new Date();
     const previous = this.#reportedAt.get(driver.id);
     if (previous !== undefined && now.getTime() - previous < MIN_INTERVAL_MS) return 'throttled';
@@ -154,15 +156,17 @@ export class LocationRelay {
     for (const trip of own) {
       this.#last.set(trip.id, last);
       for (const client of this.#clients) {
-        if (canSeeDriver(trip, client.user)) send(client, last);
+        if (canSeeDriver(trip, client.user) || (client.user.id === driver.id && client.socket !== senderSocket)) {
+          send(client, last);
+        }
       }
     }
     return 'relayed';
   }
 
-  async #onPosition(driver: User, raw: string): Promise<void> {
+  async #onPosition(driver: User, raw: string, senderSocket?: WebSocket): Promise<void> {
     const parsed = positionMessage.safeParse(safeJson(raw));
-    if (parsed.success) await this.report(driver, parsed.data);
+    if (parsed.success) await this.report(driver, parsed.data, senderSocket);
   }
 
   async reportPassenger(passenger: User, position: { lat: number; lng: number }): Promise<ReportOutcome> {

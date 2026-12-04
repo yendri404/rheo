@@ -9,7 +9,7 @@ import { useSelectedCompany } from '../companies/use-selected-company';
 import { useLocalDriverPosition } from '../location/driver-position-store';
 import { useDriverTracking } from '../location/use-driver-tracking';
 import { PassengersMap, type PassengerMarker } from '../map/passengers-map';
-import { passengersToAutoConfirm } from '../map/proximity';
+import { passengersToAutoConfirm, type LatLng } from '../map/proximity';
 import { usePassengerLocations } from '../realtime/use-passenger-locations';
 import { useTripState } from '../realtime/use-trip-state';
 import { saveTripPdf } from '../reports/save-trip-pdf';
@@ -86,8 +86,17 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   // Only pickup routes share GPS; passengers of dropoff routes have no map.
   const isPickupTrip = state?.activeTrip?.route.kind === 'pickup';
   const tracking = useDriverTracking(isPickupTrip);
-  const driverPosition = useLocalDriverPosition();
-  const passengerLocations = usePassengerLocations(session.token, state?.activeTrip?.id ?? null, isPickupTrip, driverPosition);
+  const localDriverPosition = useLocalDriverPosition();
+  const [remoteDriverPosition, setRemoteDriverPosition] = useState<LatLng | null>(null);
+  // Prefer local device GPS; fall back to remote driver-position (e.g. simulate-pickup while browser GPS is blocked).
+  const driverPosition = localDriverPosition ?? remoteDriverPosition;
+  const passengerLocations = usePassengerLocations(
+    session.token,
+    state?.activeTrip?.id ?? null,
+    isPickupTrip,
+    localDriverPosition,
+    setRemoteDriverPosition,
+  );
   const autoConfirmInFlightRef = useRef<Set<string>>(new Set());
   const setStateRef = useRef(setState);
   setStateRef.current = setState;

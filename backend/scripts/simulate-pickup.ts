@@ -1,32 +1,21 @@
-// Simulated driver that follows real driving routes (via POST /routing/driving) to pick up
-// queued waiting passengers one by one, always heading to the closest unconfirmed passenger.
-//
-// Works with:
-//   1. Real passengers sharing their location from the app / PWA (queued automatically), AND/OR
-//   2. Fake passengers spun up by this script via `--passenger email:password:lat,lng` (repeatable).
+// Simulated driver GPS for testing the live pickup UI (e.g. with browser GPS blocked in Firefox).
+// Follows already signed-up waiting passengers on the active pickup trip, always routing along real
+// roads (POST /routing/driving) to the closest unconfirmed passenger in the queue.
 //
 // Usage (from backend/):
-//   # Drive to real waiting passengers on an active trip (local or Railway):
-//   npm run simulate:pickup -- --api https://api-googlemaps.up.railway.app --email chofer@carreras.dev --password ... --lat 10.5061 --lng -66.9146
-//
-//   # Start trip + spawn 2 queued fake passengers in Caracas and pick them up in closest-first order:
-//   npm run simulate:pickup -- --start-trip --lat 10.5061 --lng -66.9146 \
-//     --passenger "ana@carreras.dev:carreras123:10.5095,-66.9090" \
-//     --passenger "beto@carreras.dev:carreras123:10.5020,-66.9210"
+//   npm run simulate:pickup -- --api https://api-googlemaps.up.railway.app --email chofer@carreras.dev --password TU_CLAVE --lat 10.5061 --lng -66.9146
 //
 // Options:
-//   --api              API base URL                             (default http://localhost:3000)
-//   --email            driver email                             (default chofer@carreras.dev)
-//   --password         driver password                          (default carreras123)
-//   --company          company ID (optional if driver has 1)
-//   --lat --lng        starting position of the driver          (default 10.5061, -66.9146)
-//   --speed            driving speed in km/h                    (default 45)
-//   --interval         ms between GPS position updates          (default 1500)
-//   --dwell            ms to wait at each passenger on arrival  (default 2000)
-//   --start-trip       start a pickup trip if none is active
-//   --passenger        repeatable: "email:password:lat,lng" — logs in, joins trip, broadcasts location
-//   --no-confirm       do not call confirmStop on arrival (lets an open driver app auto-confirm at <=10m)
-//   --once             exit once all currently queued passengers have been picked up
+//   --api         API base URL                             (default http://localhost:3000)
+//   --email       driver email                             (default chofer@carreras.dev)
+//   --password    driver password                          (default carreras123)
+//   --company     company ID (optional if driver has 1)
+//   --lat --lng   starting position of the driver          (default 10.5061, -66.9146)
+//   --speed       driving speed in km/h                    (default 45)
+//   --interval    ms between GPS position updates          (default 1500)
+//   --dwell       ms to pause at each passenger on arrival (default 2000)
+//   --no-confirm  do not confirm stop from the script (lets the open driver UI auto-confirm at <=10m)
+//   --once        exit once all currently queued passengers have been picked up
 import { parseArgs } from 'node:util';
 
 type LatLng = { lat: number; lng: number };
@@ -51,8 +40,6 @@ const { values } = parseArgs({
     speed: { type: 'string', default: '45' },
     interval: { type: 'string', default: '1500' },
     dwell: { type: 'string', default: '2000' },
-    'start-trip': { type: 'boolean', default: false },
-    passenger: { type: 'string', multiple: true, default: [] },
     'no-confirm': { type: 'boolean', default: false },
     once: { type: 'boolean', default: false },
   },
@@ -151,23 +138,6 @@ async function request(path: string, init: RequestInit & { token?: string } = {}
   return { status: response.status, body };
 }
 
-function parsePassengerArg(spec: string): { email: string; password: string; lat: number; lng: number } {
-  const lastColon = spec.lastIndexOf(':');
-  const firstColon = spec.indexOf(':');
-  if (firstColon <= 0 || lastColon <= firstColon) {
-    throw new Error(`Invalid --passenger "${spec}". Expected "email:password:lat,lng"`);
-  }
-  const email = spec.slice(0, firstColon);
-  const password = spec.slice(firstColon + 1, lastColon);
-  const [latStr, lngStr] = spec.slice(lastColon + 1).split(',');
-  const lat = Number(latStr);
-  const lng = Number(lngStr);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    throw new Error(`Invalid coordinates in --passenger "${spec}". Expected "email:password:lat,lng"`);
-  }
-  return { email, password, lat, lng };
-}
-
 // 1. Login as driver
 const login = await request('/auth/login', {
   method: 'POST',
@@ -183,18 +153,7 @@ if (!companyId) throw new Error('Driver has no assigned company');
 const companyQuery = `?companyId=${encodeURIComponent(companyId)}`;
 console.log(`Logged in as driver "${login.body.user.name}" (company ${companyId})`);
 
-// 2. Ensure active pickup trip
-if (values['start-trip']) {
-  const started = await request(`/trips${companyQuery}`, { method: 'POST', token: driverToken });
-  if (started.status === 201) {
-    console.log(`Started trip: ${started.body.activeTrip.route.name} (${started.body.activeTrip.route.kind})`);
-  } else if (started.body?.error?.code === 'TRIP_ALREADY_ACTIVE') {
-    console.log('Reusing already active trip');
-  } else {
-    throw new Error(`Could not start trip (${started.status}): ${JSON.stringify(started.body)}`);
-  }
-}
-
+// 2. Load the active pickup trip started in the app
 let driverState: DriverState | null = null;
 const initialTrip = await request(`/trips/current${companyQuery}`, { token: driverToken });
 if (initialTrip.status !== 200) {
@@ -202,34 +161,27 @@ if (initialTrip.status !== 200) {
 }
 driverState = initialTrip.body as DriverState;
 if (!driverState.activeTrip) {
-  throw new Error('No active trip. Start one in the app or pass --start-trip.');
+  throw new Error('No active trip. Start a pickup route in the app first.');
 }
 if (driverState.activeTrip.route.kind !== 'pickup') {
   throw new Error(`Active route "${driverState.activeTrip.route.name}" is "${driverState.activeTrip.route.kind}", not "pickup".`);
 }
 
-// 3. Track live trip state & passenger locations
+// 3. Connect to /ws (trip state) and /ws/location (receive passenger GPS, send simulated driver GPS)
 const passengerLocations = new Map<string, LatLng>();
-const fakePassengerSockets: WebSocket[] = [];
-const fakePassengerTimers: ReturnType<typeof setInterval>[] = [];
 
-function connectStateWs(): WebSocket {
-  const ws = new WebSocket(`${wsBase}/ws`);
-  ws.addEventListener('open', () => {
-    ws.send(JSON.stringify({ type: 'auth', token: driverToken, companyId }));
-  });
-  ws.addEventListener('message', (event) => {
-    try {
-      const msg = JSON.parse(String(event.data));
-      if (msg.type === 'state' && msg.state?.role === 'driver') {
-        driverState = msg.state as DriverState;
-      }
-    } catch {}
-  });
-  return ws;
-}
-
-const stateWs = connectStateWs();
+const stateWs = new WebSocket(`${wsBase}/ws`);
+stateWs.addEventListener('open', () => {
+  stateWs.send(JSON.stringify({ type: 'auth', token: driverToken, companyId }));
+});
+stateWs.addEventListener('message', (event) => {
+  try {
+    const msg = JSON.parse(String(event.data));
+    if (msg.type === 'state' && msg.state?.role === 'driver') {
+      driverState = msg.state as DriverState;
+    }
+  } catch {}
+});
 
 const locationWs = await new Promise<WebSocket>((resolve, reject) => {
   const ws = new WebSocket(`${wsBase}/ws/location`);
@@ -249,46 +201,19 @@ locationWs.addEventListener('message', (event) => {
   } catch {}
 });
 
-// 4. Spawn any CLI-specified fake passengers (--passenger email:password:lat,lng)
-for (const spec of values.passenger) {
-  const p = parsePassengerArg(spec);
-  const pLogin = await request('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email: p.email, password: p.password }),
-  });
-  if (pLogin.status !== 200) throw new Error(`Passenger login failed for ${p.email} (${pLogin.status})`);
-  const pToken: string = pLogin.body.token;
-  const pUserId: string = pLogin.body.user.id;
-  const pName: string = pLogin.body.user.name;
-
-  await request('/trips/current/passengers', { method: 'POST', token: pToken });
-  passengerLocations.set(pUserId, { lat: p.lat, lng: p.lng });
-
-  const pWs = new WebSocket(`${wsBase}/ws/location`);
-  pWs.addEventListener('open', () => {
-    pWs.send(JSON.stringify({ type: 'auth', token: pToken }));
-    const sendPos = () => {
-      if (pWs.readyState === WebSocket.OPEN) {
-        pWs.send(JSON.stringify({ type: 'passenger-position', lat: p.lat, lng: p.lng }));
-      }
-    };
-    sendPos();
-    fakePassengerTimers.push(setInterval(sendPos, 5000));
-  });
-  fakePassengerSockets.push(pWs);
-  console.log(`Queued fake passenger "${pName}" (${p.email}) at ${p.lat}, ${p.lng}`);
-}
+// Brief pause so replayed passenger locations arrive before the first routing check.
+await sleep(500);
 
 function sendDriverPosition(pos: LatLng, heading: number) {
-  const payload = {
-    type: 'position',
-    lat: Number(pos.lat.toFixed(6)),
-    lng: Number(pos.lng.toFixed(6)),
-    heading,
-  };
-  if (locationWs.readyState === WebSocket.OPEN) {
-    locationWs.send(JSON.stringify(payload));
-  }
+  if (locationWs.readyState !== WebSocket.OPEN) return;
+  locationWs.send(
+    JSON.stringify({
+      type: 'position',
+      lat: Number(pos.lat.toFixed(6)),
+      lng: Number(pos.lng.toFixed(6)),
+      heading,
+    }),
+  );
 }
 
 async function fetchRoadPath(origin: LatLng, destination: LatLng): Promise<[number, number][]> {
@@ -327,7 +252,7 @@ function waitingQueue(from: LatLng): Array<{ userId: string; name: string; pos: 
   return items;
 }
 
-// 5. Main pickup loop: always route to the closest unconfirmed passenger in the queue
+// 4. Main pickup loop: follow the road path to the closest waiting passenger in the queue
 let driverPos: LatLng = { lat: Number(values.lat), lng: Number(values.lng) };
 let heading = 0;
 let activeTargetId: string | null = null;
@@ -337,13 +262,11 @@ let segOffset = 0;
 let idleLogged = false;
 
 console.log(
-  `Driver starting at ${driverPos.lat}, ${driverPos.lng} (~${values.speed} km/h, every ${intervalMs} ms). Ctrl+C to stop.`,
+  `Simulating driver GPS from ${driverPos.lat}, ${driverPos.lng} (~${values.speed} km/h, every ${intervalMs} ms). Ctrl+C to stop.`,
 );
 sendDriverPosition(driverPos, heading);
 
 function shutdown() {
-  for (const t of fakePassengerTimers) clearInterval(t);
-  for (const s of fakePassengerSockets) s.close();
   locationWs.close();
   stateWs.close();
   process.exit(0);
@@ -364,7 +287,7 @@ while (true) {
       shutdown();
     }
     if (!idleLogged) {
-      console.log('Queue empty — waiting for passengers to join and share location…');
+      console.log('Waiting for signed-up passengers to share their GPS location…');
       idleLogged = true;
     }
     sendDriverPosition(driverPos, heading);
@@ -375,12 +298,11 @@ while (true) {
   idleLogged = false;
   const closest = queue[0]!;
 
-  // Switch to the closest waiting passenger if we have no route or a closer/new passenger is first in queue
   if (activeTargetId !== closest.userId || activePath.length < 2) {
     activeTargetId = closest.userId;
     const queueNames = queue.map((q) => `${q.name} (${Math.round(q.dist)}m)`).join(' -> ');
     console.log(`\nQueue (${queue.length}): ${queueNames}`);
-    console.log(`Heading to closest passenger: ${closest.name}`);
+    console.log(`Following route to closest passenger: ${closest.name}`);
     activePath = await fetchRoadPath(driverPos, closest.pos);
     segIndex = 0;
     segOffset = 0;
@@ -401,7 +323,6 @@ while (true) {
   );
 
   if (next.arrived || remaining <= ARRIVAL_METERS) {
-    // Snap directly onto passenger so any open driver app also sees <=10m proximity
     driverPos = { ...closest.pos };
     sendDriverPosition(driverPos, heading);
     console.log(`Arrived at ${closest.name}! Waiting ${dwellMs} ms…`);
@@ -416,7 +337,7 @@ while (true) {
         driverState = confirmed.body as DriverState;
         console.log(`Picked up & confirmed ${closest.name}.`);
       } else {
-        console.log(`Confirm returned ${confirmed.status} (may already be auto-confirmed by app).`);
+        console.log(`Confirm returned ${confirmed.status} (may already be auto-confirmed by driver UI).`);
       }
     }
 

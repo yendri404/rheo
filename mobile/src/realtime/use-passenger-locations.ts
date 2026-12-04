@@ -19,21 +19,26 @@ export function usePassengerLocations(
   tripId: string | null,
   enabled: boolean,
   driverPosition: LatLng | null = null,
+  onRemoteDriverPosition?: (position: LatLng | null) => void,
 ): PassengerLocationMap {
   const [locations, setLocations] = useState<PassengerLocationMap>({});
   const socketRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const driverPositionRef = useRef<LatLng | null>(driverPosition);
   driverPositionRef.current = driverPosition;
+  const onRemoteDriverPositionRef = useRef(onRemoteDriverPosition);
+  onRemoteDriverPositionRef.current = onRemoteDriverPosition;
 
   useEffect(() => {
     if (!enabled || !tripId) {
       setLocations({});
+      onRemoteDriverPositionRef.current?.(null);
       socketRef.current = null;
       readyRef.current = false;
       return;
     }
     setLocations({});
+    onRemoteDriverPositionRef.current?.(null);
     let socket: WebSocket | null = null;
     let disposed = false;
     let attempt = 0;
@@ -61,6 +66,14 @@ export function usePassengerLocations(
       };
       current.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
+        if (message.type === 'driver-position') {
+          attempt = 0;
+          const { lat, lng } = message;
+          if (typeof lat === 'number' && typeof lng === 'number') {
+            onRemoteDriverPositionRef.current?.({ lat, lng });
+          }
+          return;
+        }
         if (message.type !== 'passenger-position' || message.tripId !== tripId) return;
         attempt = 0;
         const { userId, lat, lng } = message;
