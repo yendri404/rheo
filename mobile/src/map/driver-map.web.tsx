@@ -30,6 +30,9 @@ const FIT_PADDING = { top: 64, bottom: 84, left: 40, right: 40 };
 // Metro does not emit MapLibre's worker, so it is served from public/ (see scripts/sync-maplibre-worker.mjs).
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
 
+/** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
+const GLIDE_MS = 1_800;
+
 /** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
 const PIN_WIDTH = 56;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
@@ -74,6 +77,9 @@ function cameraFor(map: MapLibreMap, driver: LatLng, self: LatLng | null) {
   return map.cameraForBounds(bounds, { padding: FIT_PADDING, maxZoom: MAX_FIT_ZOOM }) ?? { center: driver, zoom: ZOOM };
 }
 
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
 export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: DriverMapProps) {
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -82,6 +88,7 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
   // Latest passenger position, read by the glide animation without re-creating it.
   const selfPositionRef = useRef<LatLng | null>(null);
   const shownRef = useRef<{ lng: number; lat: number } | null>(null);
+  const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
 
@@ -113,6 +120,7 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
     });
     mapRef.current = map;
     return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -121,7 +129,7 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
     };
   }, []);
 
-  // Move the pin instantaneously to each new fix so reopens never glide across buildings.
+  // Move the pin: glide from where it is to the new fix.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !position) return;
@@ -129,11 +137,29 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
 
     if (!markerRef.current) {
       markerRef.current = new Marker({ element: createPin(), anchor: 'bottom' }).setLngLat(target).addTo(map);
-    } else {
-      markerRef.current.setLngLat(target);
+      shownRef.current = target;
+      map.jumpTo(cameraFor(map, target, selfPositionRef.current));
+      return;
     }
-    shownRef.current = target;
-    if (followRef.current) map.jumpTo(cameraFor(map, target, selfPositionRef.current));
+
+    const from = shownRef.current ?? target;
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    if (prefersReducedMotion()) {
+      markerRef.current.setLngLat(target);
+      shownRef.current = target;
+      if (followRef.current) map.jumpTo(cameraFor(map, target, selfPositionRef.current));
+      return;
+    }
+    const startedAt = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, (time - startedAt) / GLIDE_MS);
+      const point = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
+      markerRef.current?.setLngLat(point);
+      shownRef.current = point;
+      if (followRef.current) map.jumpTo(cameraFor(map, point, selfPositionRef.current));
+      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    frameRef.current = requestAnimationFrame(step);
   }, [position]);
 
   selfPositionRef.current = self;

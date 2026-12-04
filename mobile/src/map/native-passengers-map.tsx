@@ -17,6 +17,7 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 // Extra horizontal & top room so large passenger name pills stay inside the viewport.
 const FIT_PADDING = { top: 88, bottom: 88, left: 68, right: 68 };
+const GLIDE_MS = 1_800;
 const PIN_WIDTH = 52;
 const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
@@ -38,6 +39,7 @@ export function NativePassengersMap({
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
+  const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const focusModeRef = useRef<FocusMode>({ kind: 'all' });
@@ -91,9 +93,27 @@ export function NativePassengersMap({
   useEffect(() => {
     if (!driverPosition) return;
     const target = { lat: driverPosition.lat, lng: driverPosition.lng };
-    show(target);
-    if (followRef.current) moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current), 0);
-  }, [driverPosition]);
+    const from = shownRef.current;
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+
+    if (!from || reduceMotion) {
+      show(target);
+      if (followRef.current) moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current), 0);
+      return;
+    }
+    if (followRef.current) moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current), GLIDE_MS);
+    const startedAt = Date.now();
+    const step = () => {
+      const t = Math.min(1, (Date.now() - startedAt) / GLIDE_MS);
+      show({ lat: from.lat + (target.lat - from.lat) * t, lng: from.lng + (target.lng - from.lng) * t });
+      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    frameRef.current = requestAnimationFrame(step);
+  }, [driverPosition, reduceMotion]);
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+  }, []);
 
   // If the driver focused a specific passenger who has since been picked up, return to showing all.
   useEffect(() => {
