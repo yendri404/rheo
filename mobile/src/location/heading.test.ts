@@ -34,11 +34,14 @@ describe('smoothHeading & dampHeading', () => {
     assert.equal(smoothHeading(355, 5, 0.5), 0);
   });
 
-  it('damps smoothly across north independently of sensor rate', () => {
+  it('damps smoothly across north and caps slew rate against magnetic spikes', () => {
     assert.equal(dampHeading(null, 90, 16), 90);
-    const step = dampHeading(350, 10, 280, 280);
+    const step = dampHeading(350, 10, 280, 280, 360);
     // After 1 time constant, moved ~63.2% of +20° = ~12.6° -> ~2.6°
     assert.ok(step > 1 && step < 4);
+    // A sudden 180° magnetic spike over 100 ms is capped at 9° when maxDegPerSec = 90
+    const spiked = dampHeading(0, 180, 100, 100, 90);
+    assert.ok(spiked <= 9.01);
   });
 });
 

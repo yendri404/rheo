@@ -2,11 +2,14 @@ import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
 import { dampHeading, shouldEmitHeading } from './heading';
 
-/** Time constant for fluid compass damping (ms). */
-const DAMPING_TAU_MS = 260;
-/** Smooth local UI updates (~16 Hz); network sends are throttled separately (1 s driver / 2 s passenger). */
-const MIN_EMIT_INTERVAL_MS = 60;
-const MIN_EMIT_DELTA_DEG = 2;
+/** Calm liquid-compass damping (ms) and max turn speed (deg/s) so magnetic glitches can't spin the icon. */
+const DAMPING_TAU_MS = 650;
+const MAX_SLEW_DEG_PER_SEC = 90;
+/** Ignore tiny hand-tremor jitter before feeding the damper. */
+const INPUT_DEADBAND_DEG = 5;
+/** Local UI update cadence (~7 Hz); network sends are throttled separately (1 s driver / 2 s passenger). */
+const MIN_EMIT_INTERVAL_MS = 140;
+const MIN_EMIT_DELTA_DEG = 6;
 
 /**
  * Live tilt-compensated compass heading in degrees clockwise from North (`[0, 360)`), or `null`
@@ -44,7 +47,10 @@ export function useDeviceHeading(enabled: boolean): number | null {
         const now = Date.now();
         const dt = lastSampleAtRef.current > 0 ? now - lastSampleAtRef.current : DAMPING_TAU_MS;
         lastSampleAtRef.current = now;
-        const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS);
+        if (smoothedRef.current !== null && !shouldEmitHeading(smoothedRef.current, raw, INPUT_DEADBAND_DEG)) {
+          return;
+        }
+        const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS, MAX_SLEW_DEG_PER_SEC);
         smoothedRef.current = next;
 
         const sinceEmit = now - emittedRef.current.at;

@@ -25,15 +25,25 @@ export function smoothHeading(current: number | null, next: number, alpha = 0.25
 }
 
 /**
- * Frame-rate-independent fluid compass damping (exponential moving average with time constant
- * `tauMs`). Behaves identically whether the device sensor fires at 10 Hz or 120 Hz.
+ * Frame-rate-independent fluid compass damping with an angular slew-rate cap (`maxDegPerSec`).
+ * Behaves identically whether the sensor fires at 10 Hz or 120 Hz, and prevents sudden
+ * magnetometer glitches from whipping the icon around in a full circle.
  */
-export function dampHeading(current: number | null, target: number, dtMs: number, tauMs = 280): number {
+export function dampHeading(
+  current: number | null,
+  target: number,
+  dtMs: number,
+  tauMs = 650,
+  maxDegPerSec = 90,
+): number {
   const normalized = normalizeHeading(target);
   if (current === null) return normalized;
   const clampedDt = Math.max(0, Math.min(dtMs, 2_000));
+  const delta = shortestAngleDelta(current, normalized);
   const alpha = 1 - Math.exp(-clampedDt / tauMs);
-  return smoothHeading(current, normalized, alpha);
+  const maxStep = (maxDegPerSec * clampedDt) / 1_000;
+  const step = Math.max(-maxStep, Math.min(maxStep, delta * alpha));
+  return normalizeHeading(current + step);
 }
 
 /** True when `next` differs enough from `last` to warrant a state/network update. */
