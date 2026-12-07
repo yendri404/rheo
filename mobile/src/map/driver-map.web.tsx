@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { bearingDegrees } from '../location/heading';
+import { useSmoothedAngle } from '../location/use-smoothed-heading';
 import type { DriverPosition } from '../realtime/use-driver-location';
 import { colors, fonts } from '../ui/theme';
 import { registerWebMarkerImages } from './load-marker-images.web';
@@ -74,7 +75,10 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
   const staleRef = useRef(stale);
   staleRef.current = stale;
   const shownRef = useRef<LatLng | null>(null);
-  const driverHeadingRef = useRef<number>(0);
+  const [targetDriverHeading, setTargetDriverHeading] = useState<number>(0);
+  const smoothDriverHeading = useSmoothedAngle(targetDriverHeading, 450, prefersReducedMotion()) ?? 0;
+  const driverHeadingRef = useRef<number>(smoothDriverHeading);
+  driverHeadingRef.current = smoothDriverHeading;
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
@@ -174,10 +178,10 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     const from = shownRef.current;
 
     if (typeof position.heading === 'number' && Number.isFinite(position.heading)) {
-      driverHeadingRef.current = position.heading;
+      setTargetDriverHeading(position.heading);
     } else if (from) {
       const movedBearing = bearingDegrees(from, target);
-      if (movedBearing !== null) driverHeadingRef.current = movedBearing;
+      if (movedBearing !== null) setTargetDriverHeading(movedBearing);
     }
 
     if (!from) {
@@ -205,6 +209,13 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     };
     frameRef.current = requestAnimationFrame(step);
   }, [position]);
+
+  // Smoothly update the driver icon's rotation between 1 s server updates.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !shownRef.current) return;
+    syncDriverSource(map, shownRef.current, smoothDriverHeading);
+  }, [smoothDriverHeading]);
 
   selfPositionRef.current = self;
 

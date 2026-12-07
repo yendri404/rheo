@@ -28,10 +28,10 @@ type AbsoluteOrientationSensorCtor = new (options?: {
 }) => AbsoluteOrientationSensorLike;
 
 /** Time constant for fluid magnetic-compass damping (ms). */
-const DAMPING_TAU_MS = 300;
-/** Cap React/MapLibre updates to ~8 Hz so high-rate sensors never spam or jitter the icon. */
-const MIN_EMIT_INTERVAL_MS = 120;
-const MIN_EMIT_DELTA_DEG = 5;
+const DAMPING_TAU_MS = 260;
+/** Smooth local UI updates (~16 Hz); network sends are throttled separately (1 s driver / 2 s passenger). */
+const MIN_EMIT_INTERVAL_MS = 60;
+const MIN_EMIT_DELTA_DEG = 2;
 
 function currentScreenAngle(): number {
   if (typeof window === 'undefined') return 0;

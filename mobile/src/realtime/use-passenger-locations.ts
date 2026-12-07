@@ -11,9 +11,9 @@ export type PassengerLocationMap = Record<string, PassengerLocation>;
 const MAX_BACKOFF_MS = 15_000;
 /** Brief delay after sending `auth` so the server finishes authenticating before receiving a position frame. */
 const AUTH_SETTLE_MS = 350;
-/** Minimum interval between heading-only WS updates (backend throttles at 500 ms). */
-const HEADING_SEND_INTERVAL_MS = 750;
-const HEADING_SEND_MIN_DELTA = 10;
+/** Minimum interval between heading-only WS updates (1 s for the driver). */
+const HEADING_SEND_INTERVAL_MS = 1_000;
+const HEADING_SEND_MIN_DELTA = 8;
 
 /**
  * Live positions of waiting passengers on the driver's active trip from /ws/location, and also
@@ -36,6 +36,7 @@ export function usePassengerLocations(
   const driverHeadingRef = useRef<number | null>(driverHeading);
   driverHeadingRef.current = driverHeading;
   const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
+  const headingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onRemoteDriverPositionRef = useRef(onRemoteDriverPosition);
   onRemoteDriverPositionRef.current = onRemoteDriverPosition;
 
@@ -134,24 +135,43 @@ export function usePassengerLocations(
   useEffect(() => {
     const socket = socketRef.current;
     if (!enabled || !driverPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
+    clearTimeout(headingTimerRef.current);
     const heading = driverHeadingRef.current;
     lastSentHeadingRef.current = { heading, at: Date.now() };
     socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng, heading }));
   }, [enabled, driverPosition]);
 
-  // Relay compass/gyro heading changes (throttled) so passengers see where the driver is facing.
+  // Relay compass turns at most every 1 s (with a trailing flush so the final heading is never dropped).
   useEffect(() => {
-    const socket = socketRef.current;
-    const pos = driverPositionRef.current;
-    if (!enabled || !pos || driverHeading === null || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) {
+    if (!enabled || driverHeading === null) {
+      clearTimeout(headingTimerRef.current);
       return;
     }
+    const flush = () => {
+      const socket = socketRef.current;
+      const pos = driverPositionRef.current;
+      const latestHeading = driverHeadingRef.current;
+      if (!pos || latestHeading === null || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      if (!shouldEmitHeading(lastSentHeadingRef.current.heading, latestHeading, HEADING_SEND_MIN_DELTA)) return;
+      lastSentHeadingRef.current = { heading: latestHeading, at: Date.now() };
+      socket.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading: latestHeading }));
+    };
+
     const elapsed = Date.now() - lastSentHeadingRef.current.at;
-    if (elapsed < HEADING_SEND_INTERVAL_MS) return;
-    if (!shouldEmitHeading(lastSentHeadingRef.current.heading, driverHeading, HEADING_SEND_MIN_DELTA)) return;
-    lastSentHeadingRef.current = { heading: driverHeading, at: Date.now() };
-    socket.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading: driverHeading }));
+    if (elapsed >= HEADING_SEND_INTERVAL_MS) {
+      clearTimeout(headingTimerRef.current);
+      flush();
+    } else if (!headingTimerRef.current) {
+      headingTimerRef.current = setTimeout(() => {
+        headingTimerRef.current = undefined;
+        flush();
+      }, HEADING_SEND_INTERVAL_MS - elapsed);
+    }
   }, [enabled, driverHeading]);
+
+  useEffect(() => () => clearTimeout(headingTimerRef.current), []);
 
   return locations;
 }

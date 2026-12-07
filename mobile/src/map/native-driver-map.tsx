@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { bearingDegrees } from '../location/heading';
+import { useSmoothedAngle } from '../location/use-smoothed-heading';
 import { colors, fonts } from '../ui/theme';
 import type { DriverMapProps } from './driver-map';
 import { framingFor, type Framing } from './framing';
@@ -54,6 +55,7 @@ export function NativeDriverMap({
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
   const [driverHeading, setDriverHeading] = useState<number>(0);
+  const smoothDriverHeading = useSmoothedAngle(driverHeading, 450, reduceMotion) ?? 0;
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
@@ -140,9 +142,9 @@ export function NativeDriverMap({
   const driverGeoJson = useMemo(
     () =>
       singlePointGeoJson(shown, {
-        heading: driverHeading,
+        heading: smoothDriverHeading,
       }),
-    [shown, driverHeading],
+    [shown, smoothDriverHeading],
   );
 
   return (

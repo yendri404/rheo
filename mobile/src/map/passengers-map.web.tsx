@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
+import { useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany, safeViewportPadding, type FitPadding } from './framing';
@@ -168,6 +169,15 @@ export function PassengersMap({
   const routeGeoJsonRef = useRef(routeGeoJson);
   routeGeoJsonRef.current = routeGeoJson;
 
+  const targetPassengerHeadings = useMemo<Record<string, number | null>>(() => {
+    const map: Record<string, number | null> = {};
+    for (const p of passengers) {
+      map[p.userId] = typeof p.heading === 'number' && Number.isFinite(p.heading) ? p.heading : null;
+    }
+    return map;
+  }, [passengers]);
+  const smoothPassengerHeadings = useSmoothedHeadingMap(targetPassengerHeadings, 500, prefersReducedMotion());
+
   const passengersGeoJson = useMemo<GeoJSON.FeatureCollection<GeoJSON.Point>>(() => {
     const rank = (userId: string) => (userId === selectedId ? 2 : userId === nearestId ? 1 : 0);
     const ordered = [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
@@ -180,7 +190,8 @@ export function PassengersMap({
         const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
         const showDistance = (isSelected || isNearest) && dist !== null;
         const displayText = showDistance ? `${label} · ${dist}` : label;
-        const hasHeading = typeof p.heading === 'number' && Number.isFinite(p.heading);
+        const smoothHeading = smoothPassengerHeadings[p.userId] ?? null;
+        const hasHeading = smoothHeading !== null;
         return {
           type: 'Feature',
           id: p.userId,
@@ -192,12 +203,12 @@ export function PassengersMap({
             sortKey: rank(p.userId),
             scale: isSelected ? 1.12 : 1.0,
             hasHeading,
-            heading: hasHeading ? p.heading : 0,
+            heading: hasHeading ? smoothHeading : 0,
           },
         };
       }),
     };
-  }, [passengers, labels, driverPosition, selectedId, nearestId]);
+  }, [passengers, labels, driverPosition, selectedId, nearestId, smoothPassengerHeadings]);
   const passengersGeoJsonRef = useRef(passengersGeoJson);
   passengersGeoJsonRef.current = passengersGeoJson;
 
