@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../ui/theme';
 import { DriverPointer, driverPointerHeightForWidth, driverPointerOffset } from './driver-pointer';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
-import { framingFor, framingForMany, type Framing } from './framing';
+import { framingFor, framingForMany, safeViewportPadding, type FitPadding, type Framing } from './framing';
 import { MapFrame } from './map-frame';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
@@ -15,9 +15,8 @@ import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
-// Extra horizontal & top room so large passenger name pills stay inside the viewport.
-const FIT_PADDING = { top: 88, bottom: 88, left: 68, right: 68 };
 const GLIDE_MS = 1_800;
+const FOCUS_ANIMATION_MS = 650;
 const PIN_WIDTH = 42;
 const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
 const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
@@ -53,6 +52,7 @@ export function NativePassengersMap({
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
   const frameRef = useRef<number | null>(null);
+  const animatingUntilRef = useRef(0);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const focusModeRef = useRef<FocusMode>('all');
@@ -61,20 +61,25 @@ export function NativePassengersMap({
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const passengersRef = useRef(passengers);
   passengersRef.current = passengers;
+  const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
+  const [topOverlayHeight, setTopOverlayHeight] = useState(0);
+  const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
 
-  const fitPadding = useMemo(
+  const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
+  const fallbackTop = topOverlay ? Math.round(insets.top) + 152 : fullBleed ? Math.round(insets.top) + 16 : 16;
+  const fallbackBottom = (bottomAction ? 178 : 112) + bottomOffset;
+
+  const fitPadding = useMemo<FitPadding>(
     () =>
-      fullBleed
-        ? {
-            top: Math.round(insets.top) + 124,
-            bottom: Math.round(insets.bottom) + (bottomAction ? 176 : 96),
-            left: 64,
-            right: 64,
-          }
-        : FIT_PADDING,
-    [fullBleed, insets.top, insets.bottom, bottomAction],
+      safeViewportPadding({
+        mapWidth: mapSize.width,
+        mapHeight: mapSize.height,
+        topOverlayHeight: topOverlay ? (topOverlayHeight > 0 ? topOverlayHeight : fallbackTop) : 0,
+        bottomOverlayHeight: bottomOverlayHeight > 0 ? bottomOverlayHeight + bottomOffset : fallbackBottom,
+      }),
+    [mapSize.width, mapSize.height, topOverlay, topOverlayHeight, fallbackTop, bottomOverlayHeight, bottomOffset, fallbackBottom],
   );
-  const fitPaddingRef = useRef(fitPadding);
+  const fitPaddingRef = useRef<FitPadding>(fitPadding);
   fitPaddingRef.current = fitPadding;
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
@@ -98,11 +103,17 @@ export function NativePassengersMap({
     setShown(point);
   }
 
-  function moveCamera(framing: Framing | null, duration: number) {
+  function moveCamera(framing: Framing | null, duration: number, easing: 'linear' | 'ease' = 'ease') {
     const camera = cameraRef.current;
     if (!camera || !framing) return;
-    if ('bounds' in framing) camera.fitBounds(framing.bounds, { padding: fitPaddingRef.current, duration, easing: 'linear' });
-    else camera.easeTo({ center: framing.center, zoom: framing.zoom, duration, easing: 'linear' });
+    if (easing === 'ease' && duration > 0) {
+      animatingUntilRef.current = Date.now() + duration;
+    }
+    if ('bounds' in framing) {
+      camera.fitBounds(framing.bounds, { padding: fitPaddingRef.current, duration, easing });
+    } else {
+      camera.easeTo({ center: framing.center, zoom: framing.zoom, padding: fitPaddingRef.current, duration, easing });
+    }
   }
 
   useEffect(() => {
@@ -114,12 +125,16 @@ export function NativePassengersMap({
     if (!from || reduceMotion) {
       show(target);
       if (followRef.current) {
-        moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), 0);
+        moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), 0, 'linear');
       }
       return;
     }
-    if (followRef.current) {
-      moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), GLIDE_MS);
+    if (followRef.current && Date.now() >= animatingUntilRef.current) {
+      moveCamera(
+        framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
+        GLIDE_MS,
+        'linear',
+      );
     }
     const startedAt = Date.now();
     const step = () => {
@@ -135,22 +150,30 @@ export function NativePassengersMap({
   }, []);
 
   // Once the selected passenger is picked up, clear the manual selection so the route
-  // automatically recalculates to the next closest passenger.
+  // automatically recalculates to the next closest passenger and smoothly re-frames.
   useEffect(() => {
     if (selectedUserId !== null && !passengers.some((p) => p.userId === selectedUserId)) {
       selectedUserIdRef.current = null;
       setSelectedUserId(null);
+      if (ready && followRef.current) {
+        moveCamera(
+          framingForMode(shownRef.current ?? driverPosition, passengers, focusModeRef.current, null),
+          reduceMotion ? 0 : FOCUS_ANIMATION_MS,
+          'ease',
+        );
+      }
     }
-  }, [passengers, selectedUserId]);
+  }, [passengers, selectedUserId, ready, reduceMotion]);
 
   useEffect(() => {
     if (ready && followRef.current) {
       moveCamera(
         framingForMode(shownRef.current, passengers, focusModeRef.current, selectedUserIdRef.current),
         reduceMotion ? 0 : 500,
+        'ease',
       );
     }
-  }, [passengers, selectedUserId, reduceMotion, ready]);
+  }, [passengers, reduceMotion, ready]);
 
   const onRegionWillChange = useCallback(({ nativeEvent }: { nativeEvent: { userInteraction: boolean } }) => {
     if (!nativeEvent.userInteraction) return;
@@ -168,7 +191,8 @@ export function NativePassengersMap({
     setFollowing(true);
     moveCamera(
       framingForMode(shownRef.current ?? driverPosition, passengersRef.current, mode, nextSelectedUserId),
-      reduceMotion ? 0 : 500,
+      reduceMotion ? 0 : FOCUS_ANIMATION_MS,
+      'ease',
     );
   }
 
@@ -233,12 +257,15 @@ export function NativePassengersMap({
   }, [passengers, nearestId, selectedId]);
 
   const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
-  const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
 
   return (
     <MapFrame near={false} height={height} fullBleed={fullBleed}>
       <Map
         style={styles.fill}
+        onLayout={(e) => {
+          const { width, height: h } = e.nativeEvent.layout;
+          setMapSize((prev) => (prev.width === width && prev.height === h ? prev : { width, height: h }));
+        }}
         mapStyle={MAP_STYLE}
         logo={false}
         compass={false}
@@ -335,12 +362,26 @@ export function NativePassengersMap({
         </View>
       )}
       {topOverlay && (
-        <View style={[styles.topOverlay, { paddingTop: (fullBleed ? insets.top : 0) + 8 }]} pointerEvents="box-none">
+        <View
+          style={[styles.topOverlay, { paddingTop: (fullBleed ? insets.top : 0) + 8 }]}
+          pointerEvents="box-none"
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            setTopOverlayHeight((prev) => (prev === h ? prev : h));
+          }}
+        >
           {topOverlay}
         </View>
       )}
       {(hasMapControls || bottomAction) && (
-        <View style={[styles.bottomOverlay, { bottom: bottomOffset }]} pointerEvents="box-none">
+        <View
+          style={[styles.bottomOverlay, { bottom: bottomOffset }]}
+          pointerEvents="box-none"
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            setBottomOverlayHeight((prev) => (prev === h ? prev : h));
+          }}
+        >
           {selectedPassenger && selectedLabel ? (
             <View style={styles.controls} pointerEvents="box-none">
               {hasSecondaryControls && (

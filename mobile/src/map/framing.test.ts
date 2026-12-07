@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor, framingForMany } from './framing.ts';
+import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor, framingForMany, safeViewportPadding } from './framing.ts';
 
 const driver = { lat: 10.5061, lng: -66.9146 };
 /** A point `meters` north-east of `from` (1 degree of latitude is ~111.32 km; Caracas is near the equator). */
@@ -55,5 +55,32 @@ describe('framingForMany', () => {
       center: [(driver.lng + p1.lng) / 2, (driver.lat + p1.lat) / 2],
       zoom: CLOSE_UP_ZOOM,
     });
+  });
+});
+
+describe('safeViewportPadding', () => {
+  it('clears top and bottom UI overlays with marker clearance on a typical phone screen', () => {
+    const pad = safeViewportPadding({
+      mapWidth: 400,
+      mapHeight: 840,
+      topOverlayHeight: 160,
+      bottomOverlayHeight: 190,
+    });
+    assert.equal(pad.top, 232);
+    assert.equal(pad.bottom, 226);
+    assert.equal(pad.left, 88);
+    assert.equal(pad.right, 88);
+  });
+
+  it('clamps padding proportionally on short viewports so the central safe rectangle never collapses', () => {
+    const pad = safeViewportPadding({
+      mapWidth: 320,
+      mapHeight: 420,
+      topOverlayHeight: 180,
+      bottomOverlayHeight: 200,
+    });
+    assert.ok(pad.top + pad.bottom <= Math.round(420 * 0.72));
+    assert.ok(pad.left + pad.right <= Math.round(320 * 0.64));
+    assert.ok(pad.top > 0 && pad.bottom > 0);
   });
 });

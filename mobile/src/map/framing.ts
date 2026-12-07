@@ -9,6 +9,48 @@ const CLOSE_UP_METERS = 120;
 
 type LngLat = [lng: number, lat: number];
 export type Framing = { center: LngLat; zoom: number } | { bounds: [west: number, south: number, east: number, north: number] };
+export type FitPadding = { top: number; bottom: number; left: number; right: number };
+
+const MARKER_TOP_CLEARANCE = 72;
+const MARKER_BOTTOM_CLEARANCE = 36;
+const MIN_HORIZONTAL_PADDING = 88;
+const MIN_SAFE_HEIGHT_RATIO = 0.28;
+const MIN_SAFE_WIDTH_RATIO = 0.36;
+
+/**
+ * Computes MapLibre viewport padding that defines a central "safe rectangle" clear of the top and
+ * bottom UI overlays (and tall enough above coordinates for passenger name pills / driver pointer).
+ * Coordinates framed with this padding will stay inside that central rectangle instead of hiding
+ * behind buttons or banners, and will never invert even on short viewports.
+ */
+export function safeViewportPadding(params: {
+  mapWidth: number;
+  mapHeight: number;
+  topOverlayHeight: number;
+  bottomOverlayHeight: number;
+}): FitPadding {
+  const { mapWidth, mapHeight, topOverlayHeight, bottomOverlayHeight } = params;
+  let top = Math.round(topOverlayHeight + MARKER_TOP_CLEARANCE);
+  let bottom = Math.round(bottomOverlayHeight + MARKER_BOTTOM_CLEARANCE);
+  let horizontal = Math.round(Math.max(MIN_HORIZONTAL_PADDING, mapWidth > 0 ? mapWidth * 0.15 : MIN_HORIZONTAL_PADDING));
+
+  if (mapHeight > 0) {
+    const maxVertical = Math.max(0, Math.round(mapHeight * (1 - MIN_SAFE_HEIGHT_RATIO)));
+    const totalVertical = top + bottom;
+    if (totalVertical > maxVertical && totalVertical > 0) {
+      const scale = maxVertical / totalVertical;
+      top = Math.floor(top * scale);
+      bottom = Math.floor(bottom * scale);
+    }
+  }
+
+  if (mapWidth > 0) {
+    const maxHorizontal = Math.max(0, Math.floor((mapWidth * (1 - MIN_SAFE_WIDTH_RATIO)) / 2));
+    horizontal = Math.min(horizontal, maxHorizontal);
+  }
+
+  return { top, bottom, left: horizontal, right: horizontal };
+}
 
 /**
  * Camera that keeps both the driver and the passenger in view (zooming in as the driver gets
