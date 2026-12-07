@@ -2,10 +2,10 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 import { colors } from '../ui/theme';
 
 /** Artwork viewBox from `mobile/assets/pointer.svg` (Rheo van above a downward pointer triangle). */
-export const DRIVER_POINTER_VIEWBOX = { width: 364, height: 646 } as const;
+export const DRIVER_POINTER_VIEWBOX = { width: 364, height: 452 } as const;
 
-/** Exact triangle tip in `pointer.svg` (`M6,273L350,273L171,646Z`). */
-export const DRIVER_POINTER_TIP = { x: 171, y: 646 } as const;
+/** Exact triangle tip in `pointer.svg` (`M53,273L303,273L172.912841796875,452Z`). */
+export const DRIVER_POINTER_TIP = { x: 172.912841796875, y: 452 } as const;
 
 export function driverPointerHeightForWidth(width: number): number {
   return (width * DRIVER_POINTER_VIEWBOX.height) / DRIVER_POINTER_VIEWBOX.width;
@@ -13,7 +13,7 @@ export function driverPointerHeightForWidth(width: number): number {
 
 /**
  * Pixel offset `[dx, dy]` to pair with MapLibre `anchor="bottom"` so the exact triangle tip
- * `(171, 646)` — not the bottom-center `(182, 646)` — sits directly on the GPS coordinate.
+ * `(172.913, 452)` — not the bottom-center `(182, 452)` — sits directly on the GPS coordinate.
  *
  * Works identically on both web (`maplibre-gl` `MarkerOptions.offset`) and native
  * (`@maplibre/maplibre-react-native` `<Marker offset={...} />`, both Android and iOS):
@@ -62,14 +62,13 @@ export function driverPointerSvgHtml(
     <path d="M78.121 93.678L72.111 79.889L85.899 85.899L79.889 72.111L93.678 78.121"/>
     <path d="M37.816 71.757C38.681 65.203 41.24 58.988 45.241 53.726" opacity="0.9"/>
   </g>
-  <path fill="${color}" d="M6 273H350L171 646Z"/>
-  <path fill="${cutout}" d="M22 281H330L172 591Z"/>
+  <path fill="${color}" d="M53 273H303L172.913 452Z"/>
 </svg>`;
 }
 
 /**
- * Driver GPS pointer pin: Rheo van above a downward-pointing triangle whose tip `(171, 646)` marks
- * the exact GPS coordinate. Source artwork: `mobile/assets/pointer.svg`.
+ * Driver GPS pointer pin: Rheo van above a downward-pointing triangle whose tip `(172.913, 452)`
+ * marks the exact GPS coordinate. Source artwork: `mobile/assets/pointer.svg`.
  */
 export function DriverPointer({ width = 46, color = colors.primary, cutout = colors.white }: DriverPointerProps) {
   return (
@@ -139,9 +138,8 @@ export function DriverPointer({ width = 46, color = colors.primary, cutout = col
         <Path d="M37.816 71.757C38.681 65.203 41.24 58.988 45.241 53.726" opacity={0.9} />
       </G>
 
-      {/* Pointer triangle (tip at 171, 646) */}
-      <Path fill={color} d="M6 273H350L171 646Z" />
-      <Path fill={cutout} d="M22 281H330L172 591Z" />
+      {/* Pointer triangle (tip at 172.913, 452) */}
+      <Path fill={color} d="M53 273H303L172.913 452Z" />
     </Svg>
   );
 }
