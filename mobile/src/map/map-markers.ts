@@ -12,11 +12,17 @@ export const MARKER_IMAGE_IDS = {
   driver: 'driver-marker',
   passenger: 'passenger-marker',
   passengerDot: 'passenger-dot',
+  pillSelected: 'passenger-pill-selected',
+  pillNearest: 'passenger-pill-nearest',
+  pillOther: 'passenger-pill-other',
+  tailSelected: 'passenger-tail-selected',
+  tailOther: 'passenger-tail-other',
 } as const;
 
 export const DRIVER_LOGICAL_SIZE = 38;
-export const PASSENGER_LOGICAL_WIDTH = 28;
-export const PASSENGER_LOGICAL_HEIGHT = 47;
+export const PASSENGER_DOT_LOGICAL_SIZE = 28;
+export const PASSENGER_LOGICAL_WIDTH = 39;
+export const PASSENGER_LOGICAL_HEIGHT = 76;
 
 /**
  * Zoom stops where markers scale down for long routes (zoomed out) and cap at 1.0x at street level

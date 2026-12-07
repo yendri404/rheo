@@ -8,10 +8,16 @@ const ASSETS_DIR = resolve(__dirname, '../assets');
 
 // Logical 1x sizes in pt/px (MapLibre renders @1x/@2x/@3x at these logical dimensions when icon-size = 1).
 const DRIVER_LOGICAL_SIZE = 38;
-const PASSENGER_LOGICAL_WIDTH = 28;
-// passenger.svg viewBox is 949x1267 with circle center at (474.5, 792.5).
-// Extending height to 2 * 792.5 = 1585 places the circle center at the exact geometric center (50%, 50%).
-const PASSENGER_CENTERED_HEIGHT = Math.round((PASSENGER_LOGICAL_WIDTH * 1585) / 949); // 47
+const PASSENGER_DOT_LOGICAL_SIZE = 28;
+// passenger.svg viewBox is 1334x1766 with circle (r=474.5, diameter=949) centered at (666.5, 1291.5).
+// Extending height to 2 * 1291.5 = 2583 places the circle center at the exact geometric center (50%, 50%)
+// while keeping the circle diameter identical to PASSENGER_DOT_LOGICAL_SIZE (28pt).
+const PASSENGER_LOGICAL_WIDTH = Math.round((PASSENGER_DOT_LOGICAL_SIZE * 1334) / 949); // 39
+const PASSENGER_CENTERED_HEIGHT = Math.round((PASSENGER_DOT_LOGICAL_SIZE * 2583) / 949); // 76
+const PILL_LOGICAL_WIDTH = 120;
+const PILL_LOGICAL_HEIGHT = 28;
+const TAIL_LOGICAL_WIDTH = 14;
+const TAIL_LOGICAL_HEIGHT = 8;
 
 const SUPERSAMPLE = 8;
 
@@ -127,32 +133,65 @@ function sampleDriver(x, y) {
   return color;
 }
 
-/** Matches mobile/assets/passenger.svg (viewBox 0 0 949 1267, centered to 949x1585 around circle center 474.5, 792.5). */
+/** Matches mobile/assets/passenger.svg (viewBox 0 0 1334 1766, centered to 1334x2583 around circle center 666.5, 1291.5). */
 function samplePassenger(x, y, includeCone) {
   let color = [0, 0, 0, 0];
-  if (includeCone && pointInTriangle(x, y, 0, 0, 949, 0, 455.572509765625, 1256)) {
-    const rawT = y / 1256;
+  if (includeCone && pointInTriangle(x, y, 0, 0, 1334, 0, 640.393798828125, 1755)) {
+    const rawT = y / 1755;
     const t = Math.min(1, Math.max(0, (rawT - 0.02) / (1 - 0.02)));
-    const sr = 255 + (71 - 255) * t;
-    const sg = 193 + (118 - 193) * t;
-    const sb = 5 + (120 - 5) * t;
-    const sa = 0.058823529411764705 + (1 - 0.058823529411764705) * t;
+    const sr = 44 + (71 - 44) * t;
+    const sg = 134 + (118 - 134) * t;
+    const sb = 100 + (120 - 100) * t;
+    const sa = 0.3137254901960784 + (1 - 0.3137254901960784) * t;
     color = blendOver(color, sr, sg, sb, sa);
   }
-  const cy = includeCone ? 792.5 : 474.5;
-  const innerCy = includeCone ? 793 : 475;
-  const dx = x - 474.5;
+  const cx = includeCone ? 666.5 : 474.5;
+  const cy = includeCone ? 1291.5 : 474.5;
+  const innerCx = includeCone ? 667.5 : 475.5;
+  const innerCy = includeCone ? 1292.5 : 475.5;
+  const dx = x - cx;
   const dy = y - cy;
   if (dx * dx + dy * dy <= 474.5 * 474.5) {
     color = blendOver(color, 34, 57, 58, 1);
   }
-  const idx = x - 475;
+  const idx = x - innerCx;
   const idy = y - innerCy;
-  if (idx * idx + idy * idy <= 417 * 417) {
+  if (idx * idx + idy * idy <= 276.5 * 276.5) {
     color = blendOver(color, 255, 193, 5, 1);
   }
   return color;
 }
+
+function signedDistanceRoundedBox(px, py, cx, cy, halfW, halfH, radius) {
+  const qx = Math.abs(px - cx) - (halfW - radius);
+  const qy = Math.abs(py - cy) - (halfH - radius);
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
+  const inside = Math.min(Math.max(qx, qy), 0);
+  return outside + inside - radius;
+}
+
+function samplePill(x, y, fillRgb, borderRgb) {
+  const halfW = PILL_LOGICAL_WIDTH / 2 - 1;
+  const halfH = PILL_LOGICAL_HEIGHT / 2 - 1;
+  const radius = 10;
+  const border = 2.2;
+  const d = signedDistanceRoundedBox(x, y, PILL_LOGICAL_WIDTH / 2, PILL_LOGICAL_HEIGHT / 2, halfW, halfH, radius);
+  if (d > 0) return [0, 0, 0, 0];
+  if (d > -border) return [borderRgb[0], borderRgb[1], borderRgb[2], 1];
+  return [fillRgb[0], fillRgb[1], fillRgb[2], 1];
+}
+
+function sampleTail(x, y, fillRgb) {
+  if (pointInTriangle(x, y, 0.5, 0, TAIL_LOGICAL_WIDTH - 0.5, 0, TAIL_LOGICAL_WIDTH / 2, TAIL_LOGICAL_HEIGHT - 0.5)) {
+    return [fillRgb[0], fillRgb[1], fillRgb[2], 1];
+  }
+  return [0, 0, 0, 0];
+}
+
+const DARK = [34, 57, 58];
+const WHITE = [255, 255, 255];
+const PRIMARY = [45, 134, 101];
+const ACCENT = [255, 193, 5];
 
 for (const scale of [1, 2, 3]) {
   const suffix = scale === 1 ? '' : `@${scale}x`;
@@ -169,20 +208,51 @@ for (const scale of [1, 2, 3]) {
   const passengerPng = render(
     PASSENGER_LOGICAL_WIDTH * scale,
     PASSENGER_CENTERED_HEIGHT * scale,
-    949,
-    1585,
+    1334,
+    2583,
     (x, y) => samplePassenger(x, y, true),
   );
   writeFileSync(resolve(ASSETS_DIR, `passenger-marker${suffix}.png`), passengerPng);
 
   const passengerDotPng = render(
-    PASSENGER_LOGICAL_WIDTH * scale,
-    PASSENGER_LOGICAL_WIDTH * scale,
+    PASSENGER_DOT_LOGICAL_SIZE * scale,
+    PASSENGER_DOT_LOGICAL_SIZE * scale,
     949,
     949,
     (x, y) => samplePassenger(x, y, false),
   );
   writeFileSync(resolve(ASSETS_DIR, `passenger-dot${suffix}.png`), passengerDotPng);
+
+  const pillConfigs = [
+    ['passenger-pill-selected', ACCENT, DARK],
+    ['passenger-pill-nearest', PRIMARY, WHITE],
+    ['passenger-pill-other', DARK, WHITE],
+  ];
+  for (const [name, fill, border] of pillConfigs) {
+    const png = render(
+      PILL_LOGICAL_WIDTH * scale,
+      PILL_LOGICAL_HEIGHT * scale,
+      PILL_LOGICAL_WIDTH,
+      PILL_LOGICAL_HEIGHT,
+      (x, y) => samplePill(x, y, fill, border),
+    );
+    writeFileSync(resolve(ASSETS_DIR, `${name}${suffix}.png`), png);
+  }
+
+  const tailConfigs = [
+    ['passenger-tail-selected', DARK],
+    ['passenger-tail-other', WHITE],
+  ];
+  for (const [name, fill] of tailConfigs) {
+    const png = render(
+      TAIL_LOGICAL_WIDTH * scale,
+      TAIL_LOGICAL_HEIGHT * scale,
+      TAIL_LOGICAL_WIDTH,
+      TAIL_LOGICAL_HEIGHT,
+      (x, y) => sampleTail(x, y, fill),
+    );
+    writeFileSync(resolve(ASSETS_DIR, `${name}${suffix}.png`), png);
+  }
 }
 
-console.log('Generated driver-marker, passenger-marker, and passenger-dot PNGs (@1x, @2x, @3x).');
+console.log('Generated driver, passenger, pill, and tail marker PNGs (@1x, @2x, @3x).');

@@ -31,6 +31,11 @@ const MAP_IMAGES = {
   [MARKER_IMAGE_IDS.driver]: require('../../assets/driver-marker.png'),
   [MARKER_IMAGE_IDS.passenger]: require('../../assets/passenger-marker.png'),
   [MARKER_IMAGE_IDS.passengerDot]: require('../../assets/passenger-dot.png'),
+  [MARKER_IMAGE_IDS.pillSelected]: require('../../assets/passenger-pill-selected.png'),
+  [MARKER_IMAGE_IDS.pillNearest]: require('../../assets/passenger-pill-nearest.png'),
+  [MARKER_IMAGE_IDS.pillOther]: require('../../assets/passenger-pill-other.png'),
+  [MARKER_IMAGE_IDS.tailSelected]: require('../../assets/passenger-tail-selected.png'),
+  [MARKER_IMAGE_IDS.tailOther]: require('../../assets/passenger-tail-other.png'),
 };
 /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -390,14 +395,45 @@ export function NativePassengersMap({
               }}
             />
             <Layer
+              id="passenger-tails"
+              type="symbol"
+              layout={{
+                'icon-image': [
+                  'match',
+                  ['get', 'tier'],
+                  'selected',
+                  MARKER_IMAGE_IDS.tailSelected,
+                  MARKER_IMAGE_IDS.tailOther,
+                ],
+                'icon-anchor': 'bottom',
+                'icon-offset': [0, -15],
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+                'symbol-sort-key': ['get', 'sortKey'],
+              }}
+            />
+            <Layer
               id="passenger-labels"
               type="symbol"
               layout={{
+                'icon-image': [
+                  'match',
+                  ['get', 'tier'],
+                  'selected',
+                  MARKER_IMAGE_IDS.pillSelected,
+                  'nearest',
+                  MARKER_IMAGE_IDS.pillNearest,
+                  MARKER_IMAGE_IDS.pillOther,
+                ],
+                'icon-text-fit': 'both',
+                'icon-text-fit-padding': [5, 11, 5, 11],
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
                 'text-field': ['get', 'displayText'],
                 'text-font': ['Noto Sans Bold'],
                 'text-size': PASSENGER_TEXT_SIZE_EXPRESSION as unknown as number,
                 'text-anchor': 'bottom',
-                'text-offset': [0, -1.35],
+                'text-offset': [0, -2.0],
                 'text-allow-overlap': true,
                 'text-ignore-placement': true,
                 'symbol-sort-key': ['get', 'sortKey'],
@@ -410,17 +446,6 @@ export function NativePassengersMap({
                   colors.dark,
                   colors.white,
                 ],
-                'text-halo-color': [
-                  'match',
-                  ['get', 'tier'],
-                  'selected',
-                  colors.accent,
-                  'nearest',
-                  colors.primary,
-                  colors.dark,
-                ],
-                'text-halo-width': 2.5,
-                'text-halo-blur': 0.4,
               }}
             />
           </GeoJSONSource>
