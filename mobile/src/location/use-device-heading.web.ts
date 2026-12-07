@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { headingFromDeviceOrientation, shouldEmitHeading, smoothHeading } from './heading';
+import {
+  dampHeading,
+  headingFromDeviceOrientation,
+  headingFromQuaternion,
+  shouldEmitHeading,
+} from './heading';
 
 type IOSDeviceOrientationEvent = typeof DeviceOrientationEvent & {
   requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -9,6 +14,25 @@ type ExtendedOrientationEvent = DeviceOrientationEvent & {
   webkitCompassHeading?: number;
 };
 
+type AbsoluteOrientationSensorLike = {
+  quaternion?: readonly [number, number, number, number] | null;
+  addEventListener: (type: string, listener: () => void) => void;
+  removeEventListener: (type: string, listener: () => void) => void;
+  start: () => void;
+  stop: () => void;
+};
+
+type AbsoluteOrientationSensorCtor = new (options?: {
+  frequency?: number;
+  referenceFrame?: 'device' | 'screen';
+}) => AbsoluteOrientationSensorLike;
+
+/** Time constant for fluid magnetic-compass damping (ms). */
+const DAMPING_TAU_MS = 300;
+/** Cap React/MapLibre updates to ~8 Hz so high-rate sensors never spam or jitter the icon. */
+const MIN_EMIT_INTERVAL_MS = 120;
+const MIN_EMIT_DELTA_DEG = 5;
+
 function currentScreenAngle(): number {
   if (typeof window === 'undefined') return 0;
   const angle = window.screen?.orientation?.angle;
@@ -16,62 +40,129 @@ function currentScreenAngle(): number {
 }
 
 /**
- * Web version of `useDeviceHeading`: reads the phone's compass/gyroscope via
- * `deviceorientationabsolute` (Android Chrome) or `webkitCompassHeading` (iOS Safari).
- * On iOS 13+, where `DeviceOrientationEvent.requestPermission` requires a user gesture,
- * permission is requested automatically on the first tap while the map is active.
+ * Web compass heading hook: uses Earth-referenced compass sensors with 3D tilt compensation
+ * and fluid damping so holding the phone at any angle stays steady and synced to true North.
+ *
+ * Priority:
+ * 1. W3C `AbsoluteOrientationSensor` (Android Chrome hardware-fused quaternion compass, zero gimbal lock)
+ * 2. `deviceorientationabsolute` (Android Chrome) / `webkitCompassHeading` (iOS Safari) with 3D tilt compensation
  */
 export function useDeviceHeading(enabled: boolean): number | null {
   const [heading, setHeading] = useState<number | null>(null);
   const smoothedRef = useRef<number | null>(null);
-  const emittedRef = useRef<number | null>(null);
+  const lastSampleAtRef = useRef<number>(0);
+  const emittedRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined' || typeof DeviceOrientationEvent === 'undefined') {
+    if (!enabled || typeof window === 'undefined') {
       smoothedRef.current = null;
-      emittedRef.current = null;
+      lastSampleAtRef.current = 0;
+      emittedRef.current = { heading: null, at: 0 };
       setHeading(null);
       return;
     }
 
     let disposed = false;
-    let listening = false;
+    let sensor: AbsoluteOrientationSensorLike | null = null;
+    let listeningOrientation = false;
     let receivedAbsolute = false;
+    let onFirstGesture: (() => void) | null = null;
 
-    const handleSample = (event: ExtendedOrientationEvent, forceAbsolute: boolean) => {
+    const pushRawHeading = (raw: number | null) => {
+      if (disposed || raw === null || !Number.isFinite(raw)) return;
+      const now = performance.now();
+      const dt = lastSampleAtRef.current > 0 ? now - lastSampleAtRef.current : DAMPING_TAU_MS;
+      lastSampleAtRef.current = now;
+
+      const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS);
+      smoothedRef.current = next;
+
+      const sinceEmit = now - emittedRef.current.at;
+      if (
+        emittedRef.current.heading === null ||
+        (sinceEmit >= MIN_EMIT_INTERVAL_MS &&
+          shouldEmitHeading(emittedRef.current.heading, next, MIN_EMIT_DELTA_DEG))
+      ) {
+        const rounded = Math.round(next) % 360;
+        emittedRef.current = { heading: rounded, at: now };
+        setHeading(rounded);
+      }
+    };
+
+    const handleOrientation = (event: ExtendedOrientationEvent, forceAbsolute: boolean) => {
       if (disposed) return;
       if (forceAbsolute) receivedAbsolute = true;
       else if (receivedAbsolute && typeof event.webkitCompassHeading !== 'number') return;
 
-      const raw = headingFromDeviceOrientation(
-        {
-          alpha: event.alpha,
-          absolute: forceAbsolute || event.absolute,
-          webkitCompassHeading: event.webkitCompassHeading,
-        },
-        currentScreenAngle(),
+      pushRawHeading(
+        headingFromDeviceOrientation(
+          {
+            alpha: event.alpha,
+            beta: event.beta,
+            gamma: event.gamma,
+            absolute: forceAbsolute || event.absolute,
+            webkitCompassHeading: event.webkitCompassHeading,
+          },
+          currentScreenAngle(),
+        ),
       );
-      if (raw === null) return;
-      const next = smoothHeading(smoothedRef.current, raw, 0.28);
-      smoothedRef.current = next;
-      if (shouldEmitHeading(emittedRef.current, next, 2)) {
-        emittedRef.current = next;
-        setHeading(Math.round(next));
-      }
     };
 
-    const onAbsolute = (e: Event) => handleSample(e as ExtendedOrientationEvent, true);
-    const onStandard = (e: Event) => handleSample(e as ExtendedOrientationEvent, false);
+    const onAbsolute = (e: Event) => handleOrientation(e as ExtendedOrientationEvent, true);
+    const onStandard = (e: Event) => handleOrientation(e as ExtendedOrientationEvent, false);
 
-    const startListening = () => {
-      if (listening || disposed) return;
-      listening = true;
+    const startOrientationFallback = () => {
+      if (listeningOrientation || disposed || typeof DeviceOrientationEvent === 'undefined') return;
+      listeningOrientation = true;
       window.addEventListener('deviceorientationabsolute', onAbsolute, true);
       window.addEventListener('deviceorientation', onStandard, true);
     };
 
-    const requestPermission = (DeviceOrientationEvent as IOSDeviceOrientationEvent).requestPermission;
-    let onFirstGesture: (() => void) | null = null;
+    const startSensors = () => {
+      if (disposed) return;
+      const SensorCtor = (window as unknown as { AbsoluteOrientationSensor?: AbsoluteOrientationSensorCtor })
+        .AbsoluteOrientationSensor;
+      if (typeof SensorCtor === 'function') {
+        try {
+          const instance = new SensorCtor({ frequency: 10, referenceFrame: 'device' });
+          let gotReading = false;
+          const onReading = () => {
+            gotReading = true;
+            if (instance.quaternion) {
+              pushRawHeading(headingFromQuaternion(instance.quaternion, currentScreenAngle()));
+            }
+          };
+          const onError = () => {
+            try {
+              instance.stop();
+            } catch {
+              // ignore
+            }
+            sensor = null;
+            startOrientationFallback();
+          };
+          instance.addEventListener('reading', onReading);
+          instance.addEventListener('error', onError);
+          instance.start();
+          sensor = instance;
+          // If the sensor never yields a reading (e.g. blocked by Permissions Policy), fall back.
+          setTimeout(() => {
+            if (!disposed && !gotReading && sensor === instance) {
+              onError();
+            }
+          }, 1_500);
+          return;
+        } catch {
+          // Fall back to DeviceOrientationEvent below.
+        }
+      }
+      startOrientationFallback();
+    };
+
+    const requestPermission =
+      typeof DeviceOrientationEvent !== 'undefined'
+        ? (DeviceOrientationEvent as IOSDeviceOrientationEvent).requestPermission
+        : undefined;
 
     if (typeof requestPermission === 'function') {
       onFirstGesture = () => {
@@ -82,14 +173,14 @@ export function useDeviceHeading(enabled: boolean): number | null {
         }
         requestPermission()
           .then((result) => {
-            if (result === 'granted') startListening();
+            if (result === 'granted') startOrientationFallback();
           })
           .catch(() => {});
       };
       window.addEventListener('touchend', onFirstGesture, { capture: true, passive: true });
       window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
     } else {
-      startListening();
+      startSensors();
     }
 
     return () => {
@@ -98,7 +189,15 @@ export function useDeviceHeading(enabled: boolean): number | null {
         window.removeEventListener('touchend', onFirstGesture, true);
         window.removeEventListener('click', onFirstGesture, true);
       }
-      if (listening) {
+      if (sensor) {
+        try {
+          sensor.stop();
+        } catch {
+          // ignore
+        }
+        sensor = null;
+      }
+      if (listeningOrientation) {
         window.removeEventListener('deviceorientationabsolute', onAbsolute, true);
         window.removeEventListener('deviceorientation', onStandard, true);
       }

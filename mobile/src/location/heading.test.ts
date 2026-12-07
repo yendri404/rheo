@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   bearingDegrees,
+  dampHeading,
   headingFromDeviceOrientation,
+  headingFromQuaternion,
   normalizeHeading,
   shortestAngleDelta,
   shouldEmitHeading,
@@ -26,18 +28,25 @@ describe('shortestAngleDelta', () => {
   });
 });
 
-describe('smoothHeading', () => {
+describe('smoothHeading & dampHeading', () => {
   it('returns the first reading immediately and interpolates across north without wrapping backwards', () => {
     assert.equal(smoothHeading(null, 45), 45);
     assert.equal(smoothHeading(355, 5, 0.5), 0);
+  });
+
+  it('damps smoothly across north independently of sensor rate', () => {
+    assert.equal(dampHeading(null, 90, 16), 90);
+    const step = dampHeading(350, 10, 280, 280);
+    // After 1 time constant, moved ~63.2% of +20° = ~12.6° -> ~2.6°
+    assert.ok(step > 1 && step < 4);
   });
 });
 
 describe('shouldEmitHeading', () => {
   it('suppresses tiny sensor jitter and emits meaningful turns', () => {
     assert.equal(shouldEmitHeading(null, 12), true);
-    assert.equal(shouldEmitHeading(100, 101.5, 3), false);
-    assert.equal(shouldEmitHeading(359, 3, 3), true);
+    assert.equal(shouldEmitHeading(100, 101.5, 4), false);
+    assert.equal(shouldEmitHeading(359, 4, 4), true);
   });
 });
 
@@ -57,8 +66,29 @@ describe('headingFromDeviceOrientation', () => {
     assert.equal(headingFromDeviceOrientation({ alpha: null, webkitCompassHeading: 123 }), 123);
   });
 
-  it('converts absolute alpha on Android Chrome', () => {
-    assert.equal(headingFromDeviceOrientation({ alpha: 90, absolute: true }, 0), 270);
-    assert.equal(headingFromDeviceOrientation({ alpha: 90, absolute: false }, 0), null);
+  it('rejects non-absolute gyro-only readings', () => {
+    assert.equal(headingFromDeviceOrientation({ alpha: 90, beta: 45, gamma: 0, absolute: false }, 0), null);
+  });
+
+  it('computes consistent tilt-compensated heading flat, handheld, and upright', () => {
+    // Facing East (alpha = 270) at beta = 0° (flat), 45° (handheld), 90° (vertical)
+    for (const beta of [0, 45, 90]) {
+      const h = headingFromDeviceOrientation({ alpha: 270, beta, gamma: 0, absolute: true }, 0);
+      assert.ok(h !== null && Math.abs(h - 90) < 0.5, `expected ~90 at beta=${beta}, got ${h}`);
+    }
+    // Facing South (alpha = 180) at beta = 60°
+    const south = headingFromDeviceOrientation({ alpha: 180, beta: 60, gamma: 0, absolute: true }, 0);
+    assert.ok(south !== null && Math.abs(south - 180) < 0.5);
+  });
+});
+
+describe('headingFromQuaternion', () => {
+  it('extracts cardinal headings from an ENU quaternion', () => {
+    const north = headingFromQuaternion([0, 0, 0, 1], 0);
+    assert.ok(north !== null && Math.abs(north - 0) < 0.5);
+    // -90° around Z = facing East
+    const s = Math.SQRT1_2;
+    const east = headingFromQuaternion([0, 0, -s, s], 0);
+    assert.ok(east !== null && Math.abs(east - 90) < 0.5);
   });
 });

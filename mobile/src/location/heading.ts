@@ -17,15 +17,27 @@ export function shortestAngleDelta(from: number, to: number): number {
   return diff === -180 ? 180 : diff;
 }
 
-/** Circular low-pass filter so compass/gyro noise doesn't make the map icon jitter. */
+/** Circular low-pass filter so compass noise doesn't make the map icon jitter. */
 export function smoothHeading(current: number | null, next: number, alpha = 0.25): number {
   const normalized = normalizeHeading(next);
   if (current === null) return normalized;
   return normalizeHeading(current + shortestAngleDelta(current, normalized) * alpha);
 }
 
+/**
+ * Frame-rate-independent fluid compass damping (exponential moving average with time constant
+ * `tauMs`). Behaves identically whether the device sensor fires at 10 Hz or 120 Hz.
+ */
+export function dampHeading(current: number | null, target: number, dtMs: number, tauMs = 280): number {
+  const normalized = normalizeHeading(target);
+  if (current === null) return normalized;
+  const clampedDt = Math.max(0, Math.min(dtMs, 2_000));
+  const alpha = 1 - Math.exp(-clampedDt / tauMs);
+  return smoothHeading(current, normalized, alpha);
+}
+
 /** True when `next` differs enough from `last` to warrant a state/network update. */
-export function shouldEmitHeading(last: number | null, next: number, minDeltaDegrees = 3): boolean {
+export function shouldEmitHeading(last: number | null, next: number, minDeltaDegrees = 4): boolean {
   if (last === null) return true;
   return Math.abs(shortestAngleDelta(last, next)) >= minDeltaDegrees;
 }
@@ -43,21 +55,83 @@ export function bearingDegrees(from: LatLng, to: LatLng): number | null {
 
 type OrientationSample = {
   alpha: number | null;
+  beta?: number | null;
+  gamma?: number | null;
   absolute?: boolean;
   webkitCompassHeading?: number | null;
 };
 
 /**
- * Extracts a compass heading (degrees clockwise from North, `[0, 360)`) from a web
- * `DeviceOrientationEvent`. Supports iOS Safari (`webkitCompassHeading`) and Android Chrome
- * (`deviceorientationabsolute` / `absolute: true` alpha).
+ * Extracts a tilt-compensated compass heading (degrees clockwise from North, `[0, 360)`) from a
+ * web `DeviceOrientationEvent`.
+ *
+ * - On iOS Safari: uses `webkitCompassHeading` (already tilt-compensated by CoreLocation).
+ * - On Android Chrome (`deviceorientationabsolute` / `absolute: true`): projects the device's
+ *   forward vector `(0, 1, -1)` (halfway between top-of-screen and back-of-phone) through the
+ *   W3C Z-X'-Y'' rotation matrix into the horizontal Earth ENU plane so holding the phone flat,
+ *   tilted in hand, or upright never suffers Euler gimbal-lock swings.
  */
 export function headingFromDeviceOrientation(event: OrientationSample, screenAngle = 0): number | null {
   if (typeof event.webkitCompassHeading === 'number' && Number.isFinite(event.webkitCompassHeading)) {
     return normalizeHeading(event.webkitCompassHeading + screenAngle);
   }
-  if (event.absolute && typeof event.alpha === 'number' && Number.isFinite(event.alpha)) {
+  if (!event.absolute || typeof event.alpha !== 'number' || !Number.isFinite(event.alpha)) {
+    return null;
+  }
+
+  const hasTilt =
+    typeof event.beta === 'number' &&
+    Number.isFinite(event.beta) &&
+    typeof event.gamma === 'number' &&
+    Number.isFinite(event.gamma);
+
+  if (!hasTilt) {
     return normalizeHeading(360 - event.alpha + screenAngle);
   }
-  return null;
+
+  const a = event.alpha * RAD;
+  const b = (event.beta as number) * RAD;
+  const g = (event.gamma as number) * RAD;
+
+  const sinA = Math.sin(a);
+  const cosA = Math.cos(a);
+  const sinB = Math.sin(b);
+  const cosB = Math.cos(b);
+  const sinG = Math.sin(g);
+  const cosG = Math.cos(g);
+
+  // R * (0, 1, 0) projected to horizontal (East, North)
+  const eastY = -sinA * cosB;
+  const northY = cosA * cosB;
+
+  // R * (0, 0, -1) projected to horizontal (East, North)
+  const eastNegZ = -cosA * sinG - sinA * sinB * cosG;
+  const northNegZ = -sinA * sinG + cosA * sinB * cosG;
+
+  const east = eastY + eastNegZ;
+  const north = northY + northNegZ;
+
+  if (east * east + north * north < 1e-6) {
+    return normalizeHeading(360 - event.alpha + screenAngle);
+  }
+  return normalizeHeading(Math.atan2(east, north) * DEG + screenAngle);
+}
+
+/**
+ * Extracts a tilt-compensated compass heading (`[0, 360)`) from an Earth-referenced ENU quaternion
+ * `[x, y, z, w]` (e.g. W3C `AbsoluteOrientationSensor`).
+ */
+export function headingFromQuaternion(
+  quaternion: readonly [number, number, number, number],
+  screenAngle = 0,
+): number | null {
+  const [x, y, z, w] = quaternion;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(w)) {
+    return null;
+  }
+  // R * (0, 1, -1) projected to horizontal (East, North)
+  const east = 2 * (x * y - w * z - x * z - w * y);
+  const north = 1 - 2 * (x * x + z * z + y * z - w * x);
+  if (east * east + north * north < 1e-6) return null;
+  return normalizeHeading(Math.atan2(east, north) * DEG + screenAngle);
 }

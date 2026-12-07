@@ -1,21 +1,29 @@
 import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
-import { shouldEmitHeading, smoothHeading } from './heading';
+import { dampHeading, shouldEmitHeading } from './heading';
+
+/** Time constant for fluid compass damping (ms). */
+const DAMPING_TAU_MS = 280;
+/** Cap React/MapLibre updates to ~8 Hz so the compass rotates smoothly without jitter. */
+const MIN_EMIT_INTERVAL_MS = 120;
+const MIN_EMIT_DELTA_DEG = 4;
 
 /**
- * Live device compass/gyroscope heading in degrees clockwise from North (`[0, 360)`), or `null`
- * when unavailable. Uses `expo-location`'s fused magnetometer + gyroscope `watchHeadingAsync`.
+ * Live tilt-compensated compass heading in degrees clockwise from North (`[0, 360)`), or `null`
+ * when unavailable. Uses `expo-location`'s OS compass (`watchHeadingAsync`) with fluid damping.
  * The web build uses `use-device-heading.web.ts`.
  */
 export function useDeviceHeading(enabled: boolean): number | null {
   const [heading, setHeading] = useState<number | null>(null);
   const smoothedRef = useRef<number | null>(null);
-  const emittedRef = useRef<number | null>(null);
+  const lastSampleAtRef = useRef<number>(0);
+  const emittedRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
 
   useEffect(() => {
     if (!enabled) {
       smoothedRef.current = null;
-      emittedRef.current = null;
+      lastSampleAtRef.current = 0;
+      emittedRef.current = { heading: null, at: 0 };
       setHeading(null);
       return;
     }
@@ -33,16 +41,26 @@ export function useDeviceHeading(enabled: boolean): number | null {
       subscription = await Location.watchHeadingAsync((sample) => {
         const raw = sample.trueHeading >= 0 ? sample.trueHeading : sample.magHeading >= 0 ? sample.magHeading : null;
         if (raw === null || !Number.isFinite(raw)) return;
-        const next = smoothHeading(smoothedRef.current, raw, 0.28);
+        const now = Date.now();
+        const dt = lastSampleAtRef.current > 0 ? now - lastSampleAtRef.current : DAMPING_TAU_MS;
+        lastSampleAtRef.current = now;
+        const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS);
         smoothedRef.current = next;
-        if (shouldEmitHeading(emittedRef.current, next, 2)) {
-          emittedRef.current = next;
-          setHeading(Math.round(next));
+
+        const sinceEmit = now - emittedRef.current.at;
+        if (
+          emittedRef.current.heading === null ||
+          (sinceEmit >= MIN_EMIT_INTERVAL_MS &&
+            shouldEmitHeading(emittedRef.current.heading, next, MIN_EMIT_DELTA_DEG))
+        ) {
+          const rounded = Math.round(next) % 360;
+          emittedRef.current = { heading: rounded, at: now };
+          setHeading(rounded);
         }
       });
       if (cancelled) subscription.remove();
     })().catch(() => {
-      // Device/emulator without a magnetometer or gyro: fall back gracefully to null.
+      // Device/emulator without a compass: fall back gracefully to null.
     });
 
     return () => {
