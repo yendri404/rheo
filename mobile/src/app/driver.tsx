@@ -408,9 +408,11 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
                 </Text>
               )}
               {tracking === 'denied' && (
-                <Text style={styles.mapNoticeCard} accessibilityRole="alert">
-                  Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
-                </Text>
+                <View style={styles.mapLocationAlert} accessibilityRole="alert">
+                  <Text style={styles.mapLocationAlertText}>
+                    Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
+                  </Text>
+                </View>
               )}
               {tracking === 'foreground' && (
                 <Text style={styles.mapNoticeCard}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
@@ -536,6 +538,25 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 12,
     overflow: 'hidden',
+  },
+  mapLocationAlert: {
+    backgroundColor: colors.accent,
+    borderWidth: 1.5,
+    borderColor: 'rgba(34, 57, 58, 0.2)',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  mapLocationAlertText: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.dark,
+    lineHeight: 18,
   },
   mapNoticeCard: {
     fontFamily: fonts.regular,

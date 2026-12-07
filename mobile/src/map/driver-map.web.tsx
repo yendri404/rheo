@@ -3,8 +3,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { DriverPosition } from '../realtime/use-driver-location';
-import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
+import { driverPointerHeightForWidth, driverPointerOffset, driverPointerSvgHtml } from './driver-pointer';
 import { MapFrame } from './map-frame';
 import type { LatLng } from './proximity';
 
@@ -24,8 +24,8 @@ const ZOOM = 15;
 const MAP_HEIGHT = 320;
 /** Never zoom in further than this when framing driver + passenger (they may be a few meters apart). */
 const MAX_FIT_ZOOM = 17;
-/** Pixels around the framed markers; the Rheo van sits ~41px above its wheels, the attribution ~50px at the bottom. */
-const FIT_PADDING = { top: 64, bottom: 84, left: 40, right: 40 };
+/** Pixels around the framed markers; the driver pointer sits ~82px above its tip, the attribution ~50px at the bottom. */
+const FIT_PADDING = { top: 96, bottom: 84, left: 40, right: 40 };
 
 // Metro does not emit MapLibre's worker, so it is served from public/ (see scripts/sync-maplibre-worker.mjs).
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
@@ -33,18 +33,19 @@ if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
 
-/** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
-const PIN_WIDTH = 56;
-const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+/** Driver GPS pointer (`pointer.svg`): exact triangle tip sits on the geographic point. */
+const PIN_WIDTH = 46;
+const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
+const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 
-/** Brand van for the driver's position. Same artwork as `Logo` / eureka-rheo-logo-white.svg. */
+/** Driver GPS pointer pin. Source artwork: `mobile/assets/pointer.svg`. */
 function createPin(): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('aria-label', 'Ubicación del chofer');
   el.style.width = `${PIN_WIDTH}px`;
   el.style.height = `${PIN_HEIGHT}px`;
   el.style.transition = 'opacity 300ms';
-  el.innerHTML = logoSvgHtml(PIN_WIDTH, colors.primary, colors.white);
+  el.innerHTML = driverPointerSvgHtml(PIN_WIDTH);
   return el;
 }
 
@@ -136,7 +137,9 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
     const target = { lng: position.lng, lat: position.lat };
 
     if (!markerRef.current) {
-      markerRef.current = new Marker({ element: createPin(), anchor: 'bottom' }).setLngLat(target).addTo(map);
+      markerRef.current = new Marker({ element: createPin(), anchor: 'bottom', offset: PIN_OFFSET })
+        .setLngLat(target)
+        .addTo(map);
       shownRef.current = target;
       map.jumpTo(cameraFor(map, target, selfPositionRef.current));
       return;

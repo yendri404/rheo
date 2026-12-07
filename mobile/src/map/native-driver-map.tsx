@@ -2,9 +2,9 @@ import { Camera, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-na
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
-import { Logo, logoHeightForWidth } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
 import type { DriverMapProps } from './driver-map';
+import { DriverPointer, driverPointerHeightForWidth, driverPointerOffset } from './driver-pointer';
 import { framingFor, type Framing } from './framing';
 import { MapFrame } from './map-frame';
 import type { LatLng } from './proximity';
@@ -12,13 +12,14 @@ import type { LatLng } from './proximity';
 /** Free vector tiles, no API key (https://openfreemap.org). Same style as the web map. */
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
-/** Points around the framed markers; the Rheo van sits ~41pt above its wheels. */
-const FIT_PADDING = { top: 64, bottom: 48, left: 40, right: 40 };
+/** Points around the framed markers; the driver pointer sits ~82pt above its tip. */
+const FIT_PADDING = { top: 96, bottom: 48, left: 40, right: 40 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
-/** Eureka Rheo van; wheels sit on the geographic point (Marker anchor="bottom"). */
-const PIN_WIDTH = 56;
-const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+/** Driver GPS pointer (`pointer.svg`): exact triangle tip sits on the geographic point. */
+const PIN_WIDTH = 46;
+const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
+const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
 /**
@@ -123,9 +124,9 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
           </Marker>
         )}
         {shown && (
-          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom">
+          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom" offset={PIN_OFFSET}>
             <View style={[styles.pin, stale && styles.pinStale]} accessibilityLabel="Ubicación del chofer">
-              <Logo width={PIN_WIDTH} color={colors.primary} cutout={colors.white} labeled={false} />
+              <DriverPointer width={PIN_WIDTH} />
             </View>
           </Marker>
         )}

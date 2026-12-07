@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Logo, logoHeightForWidth } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
+import { DriverPointer, driverPointerHeightForWidth, driverPointerOffset } from './driver-pointer';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { framingFor, framingForMany, type Framing } from './framing';
 import { MapFrame } from './map-frame';
@@ -18,8 +18,9 @@ const DEFAULT_MAP_HEIGHT = 420;
 // Extra horizontal & top room so large passenger name pills stay inside the viewport.
 const FIT_PADDING = { top: 88, bottom: 88, left: 68, right: 68 };
 const GLIDE_MS = 1_800;
-const PIN_WIDTH = 52;
-const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+const PIN_WIDTH = 42;
+const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
+const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
 type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
@@ -264,9 +265,9 @@ export function NativePassengersMap({
           );
         })}
         {shown && (
-          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom">
+          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom" offset={PIN_OFFSET}>
             <View style={styles.pin} accessibilityLabel="Tu ubicación">
-              <Logo width={PIN_WIDTH} color={colors.primary} cutout={colors.white} labeled={false} />
+              <DriverPointer width={PIN_WIDTH} />
             </View>
           </Marker>
         )}

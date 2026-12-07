@@ -182,11 +182,16 @@ function PassengerScreen() {
             />
           </Animated.View>
           {!ownLocation.position && (
-            <Text style={styles.locationHint}>
-              {ownLocation.denied
-                ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
-                : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)'}
-            </Text>
+            <View
+              style={styles.locationBanner}
+              accessibilityRole={ownLocation.denied ? 'alert' : undefined}
+            >
+              <Text style={styles.locationBannerText}>
+                {ownLocation.denied
+                  ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
+                  : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)'}
+              </Text>
+            </View>
           )}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
@@ -240,7 +245,22 @@ const styles = StyleSheet.create({
   mapStatus: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText },
   mapStatusNear: { fontFamily: fonts.bold, color: colors.primary },
   mapFill: { flex: 1 },
-  locationHint: { fontFamily: fonts.regular, fontSize: 12, color: colors.disabledText, marginTop: 6, textAlign: 'center' },
+  locationBanner: {
+    backgroundColor: colors.accent,
+    borderWidth: 1.5,
+    borderColor: 'rgba(34, 57, 58, 0.2)',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  locationBannerText: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.dark,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
   cancel: {
     alignSelf: 'center',
     marginTop: 12,

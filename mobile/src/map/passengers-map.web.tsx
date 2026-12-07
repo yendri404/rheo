@@ -3,8 +3,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { logoHeightForWidth, logoSvgHtml } from '../ui/logo';
 import { colors, fonts } from '../ui/theme';
+import { driverPointerHeightForWidth, driverPointerOffset, driverPointerSvgHtml } from './driver-pointer';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany } from './framing';
 import { MapFrame } from './map-frame';
@@ -18,8 +18,9 @@ const DEFAULT_MAP_HEIGHT = 420;
 // Extra horizontal & top room so large passenger name pills stay inside the viewport.
 const FIT_PADDING = { top: 88, bottom: 96, left: 68, right: 68 };
 const GLIDE_MS = 1_800;
-const PIN_WIDTH = 52;
-const PIN_HEIGHT = logoHeightForWidth(PIN_WIDTH);
+const PIN_WIDTH = 42;
+const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
+const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 
 type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
 
@@ -45,7 +46,7 @@ function createDriverPin(): HTMLElement {
   el.style.height = `${PIN_HEIGHT}px`;
   el.style.zIndex = '20';
   el.style.pointerEvents = 'none';
-  el.innerHTML = logoSvgHtml(PIN_WIDTH, colors.primary, colors.white);
+  el.innerHTML = driverPointerSvgHtml(PIN_WIDTH);
   return el;
 }
 
@@ -342,7 +343,9 @@ export function PassengersMap({
     const target = { lng: driverPosition.lng, lat: driverPosition.lat };
 
     if (!driverMarkerRef.current) {
-      driverMarkerRef.current = new Marker({ element: createDriverPin(), anchor: 'bottom' }).setLngLat(target).addTo(map);
+      driverMarkerRef.current = new Marker({ element: createDriverPin(), anchor: 'bottom', offset: PIN_OFFSET })
+        .setLngLat(target)
+        .addTo(map);
       shownRef.current = target;
       const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
       if (cam) map.jumpTo(cam);
