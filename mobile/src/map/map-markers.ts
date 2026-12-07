@@ -29,9 +29,9 @@ export const PASSENGER_LOGICAL_HEIGHT = 76;
  * (`zoom >= 15`) so icons never overwhelm long routes or grow oversized when zoomed in.
  */
 export const MARKER_ZOOM_STOPS: ReadonlyArray<readonly [zoom: number, scale: number]> = [
-  [10, 0.48],
-  [12, 0.66],
-  [14, 0.88],
+  [10, 0.72],
+  [12, 0.82],
+  [14, 0.93],
   [15, 1.0],
 ];
 
@@ -58,11 +58,11 @@ export const DRIVER_ICON_SIZE_EXPRESSION = [
   ['linear'],
   ['zoom'],
   10,
-  0.48,
+  0.72,
   12,
-  0.66,
+  0.82,
   14,
-  0.88,
+  0.93,
   15,
   1.0,
 ] as const;
@@ -73,11 +73,11 @@ export const PASSENGER_ICON_SIZE_EXPRESSION = [
   ['linear'],
   ['zoom'],
   10,
-  ['*', 0.48, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 0.72, ['coalesce', ['get', 'scale'], 1]],
   12,
-  ['*', 0.66, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 0.82, ['coalesce', ['get', 'scale'], 1]],
   14,
-  ['*', 0.88, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 0.93, ['coalesce', ['get', 'scale'], 1]],
   15,
   ['*', 1.0, ['coalesce', ['get', 'scale'], 1]],
 ] as const;
@@ -88,11 +88,11 @@ export const PASSENGER_TEXT_SIZE_EXPRESSION = [
   ['linear'],
   ['zoom'],
   10,
-  10,
-  12,
   11.5,
+  12,
+  12.5,
   14,
-  13,
+  13.5,
   15,
   14,
 ] as const;

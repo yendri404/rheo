@@ -4,8 +4,8 @@ import { markerScaleForZoom, singlePointGeoJson } from './map-markers.ts';
 
 describe('markerScaleForZoom', () => {
   it('shrinks icons when zoomed out for long routes and floors cleanly at zoom <= 10', () => {
-    assert.equal(markerScaleForZoom(8), 0.48);
-    assert.equal(markerScaleForZoom(10), 0.48);
+    assert.equal(markerScaleForZoom(8), 0.72);
+    assert.equal(markerScaleForZoom(10), 0.72);
     assert.ok(markerScaleForZoom(12) > markerScaleForZoom(10));
     assert.ok(markerScaleForZoom(14) > markerScaleForZoom(12));
   });
