@@ -259,18 +259,20 @@ export function PassengersMap({
   const fallbackTop = topOverlay ? Math.round(insets.top) + 152 : fullBleed ? Math.round(insets.top) + 16 : 16;
   const fallbackBottom = (bottomAction ? 178 : 112) + bottomOffset;
 
-  const fitPadding = useMemo<FitPadding>(
-    () =>
-      safeViewportPadding({
-        mapWidth: mapSize.width,
-        mapHeight: mapSize.height,
-        topOverlayHeight: topOverlay ? (topOverlayHeight > 0 ? topOverlayHeight : fallbackTop) : 0,
-        bottomOverlayHeight: bottomOverlayHeight > 0 ? bottomOverlayHeight + bottomOffset : fallbackBottom,
-      }),
-    [mapSize.width, mapSize.height, topOverlay, topOverlayHeight, fallbackTop, bottomOverlayHeight, bottomOffset, fallbackBottom],
-  );
-  const fitPaddingRef = useRef<FitPadding>(fitPadding);
-  fitPaddingRef.current = fitPadding;
+  const paddingByMode = useMemo<Record<FocusMode, FitPadding>>(() => {
+    const base = {
+      mapWidth: mapSize.width,
+      mapHeight: mapSize.height,
+      topOverlayHeight: topOverlay ? (topOverlayHeight > 0 ? topOverlayHeight : fallbackTop) : 0,
+      bottomOverlayHeight: bottomOverlayHeight > 0 ? bottomOverlayHeight + bottomOffset : fallbackBottom,
+    };
+    return {
+      all: safeViewportPadding({ ...base, mode: 'all' }),
+      selected: safeViewportPadding({ ...base, mode: 'selected' }),
+    };
+  }, [mapSize.width, mapSize.height, topOverlay, topOverlayHeight, fallbackTop, bottomOverlayHeight, bottomOffset, fallbackBottom]);
+  const paddingByModeRef = useRef<Record<FocusMode, FitPadding>>(paddingByMode);
+  paddingByModeRef.current = paddingByMode;
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
@@ -322,7 +324,7 @@ export function PassengersMap({
       passengersRef.current,
       mode,
       nextSelectedUserId,
-      fitPaddingRef.current,
+      paddingByModeRef.current[mode],
     );
     easeToCamera(map, cam, FOCUS_ANIMATION_MS);
   }
@@ -414,7 +416,7 @@ export function PassengersMap({
         passengersRef.current,
         focusModeRef.current,
         selectedUserIdRef.current,
-        fitPaddingRef.current,
+        paddingByModeRef.current[focusModeRef.current],
       );
       if (cam) map.jumpTo(cam);
       return;
@@ -432,7 +434,7 @@ export function PassengersMap({
           passengersRef.current,
           focusModeRef.current,
           selectedUserIdRef.current,
-          fitPaddingRef.current,
+          paddingByModeRef.current[focusModeRef.current],
         );
         if (cam) map.jumpTo(cam);
       }
@@ -451,7 +453,7 @@ export function PassengersMap({
           passengersRef.current,
           focusModeRef.current,
           selectedUserIdRef.current,
-          fitPaddingRef.current,
+          paddingByModeRef.current[focusModeRef.current],
         );
         if (cam) map.jumpTo(cam);
       }
@@ -474,7 +476,7 @@ export function PassengersMap({
           passengers,
           focusModeRef.current,
           null,
-          fitPaddingRef.current,
+          paddingByModeRef.current[focusModeRef.current],
         );
         easeToCamera(map, cam, FOCUS_ANIMATION_MS);
       }
@@ -537,7 +539,7 @@ export function PassengersMap({
       passengers,
       focusModeRef.current,
       selectedUserIdRef.current,
-      fitPaddingRef.current,
+      paddingByModeRef.current[focusModeRef.current],
     );
     easeToCamera(map, cam, 500);
   }, [passengers]);
@@ -554,9 +556,15 @@ export function PassengersMap({
         ? formatDistance(selectedDistanceMeters)
         : null;
   const selectedButtonPrefix = selectedId !== null && selectedId === nearestId ? 'Más cercano' : 'Destino';
-  const showAllButton = (focusMode !== 'all' || !following) && passengers.length > 1;
-  const showNearestButton = nearest !== null && passengers.length > 1;
-  const hasSecondaryControls = showAllButton || showNearestButton;
+  const isShowingAll = focusMode === 'all' && following;
+  const toggleAction =
+    passengers.length > 1
+      ? isShowingAll
+        ? nearest !== null
+          ? { label: 'Más cercano', onPress: selectNearest }
+          : null
+        : { label: 'Ver todos', onPress: focusAll }
+      : null;
   const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
 
   return (
@@ -598,27 +606,14 @@ export function PassengersMap({
         >
           {selectedPassenger && selectedLabel ? (
             <View style={styles.controls} pointerEvents="box-none">
-              {hasSecondaryControls && (
-                <View style={styles.secondaryRow} pointerEvents="box-none">
-                  {showAllButton && (
-                    <Pressable
-                      onPress={focusAll}
-                      accessibilityRole="button"
-                      style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-                    >
-                      <Text style={styles.recenterText}>Ver todos</Text>
-                    </Pressable>
-                  )}
-                  {showNearestButton && (
-                    <Pressable
-                      onPress={selectNearest}
-                      accessibilityRole="button"
-                      style={({ pressed }) => [styles.recenter, styles.nearestChip, pressed && styles.btnPressed]}
-                    >
-                      <Text style={styles.recenterText}>Más cercano</Text>
-                    </Pressable>
-                  )}
-                </View>
+              {toggleAction && (
+                <Pressable
+                  onPress={toggleAction.onPress}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.recenterText}>{toggleAction.label}</Text>
+                </Pressable>
               )}
               <Pressable
                 onPress={focusSelected}
@@ -685,16 +680,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 8,
     width: '100%',
-  },
-  secondaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    width: '100%',
-  },
-  nearestChip: {
-    marginLeft: 'auto',
   },
   bottomAction: {
     width: '100%',

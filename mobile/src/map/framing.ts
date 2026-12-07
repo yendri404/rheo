@@ -11,28 +11,39 @@ type LngLat = [lng: number, lat: number];
 export type Framing = { center: LngLat; zoom: number } | { bounds: [west: number, south: number, east: number, north: number] };
 export type FitPadding = { top: number; bottom: number; left: number; right: number };
 
-const MARKER_TOP_CLEARANCE = 72;
-const MARKER_BOTTOM_CLEARANCE = 36;
-const MIN_HORIZONTAL_PADDING = 88;
-const MIN_SAFE_HEIGHT_RATIO = 0.28;
-const MIN_SAFE_WIDTH_RATIO = 0.36;
+const SELECTED_TOP_CLEARANCE = 44;
+const SELECTED_BOTTOM_CLEARANCE = 20;
+const SELECTED_HORIZONTAL_PADDING = 56;
+
+const ALL_TOP_CLEARANCE = 24;
+const ALL_BOTTOM_CLEARANCE = 12;
+const ALL_HORIZONTAL_PADDING = 36;
+
+const MIN_SAFE_HEIGHT_RATIO = 0.36;
+const MIN_SAFE_WIDTH_RATIO = 0.5;
 
 /**
- * Computes MapLibre viewport padding that defines a central "safe rectangle" clear of the top and
- * bottom UI overlays (and tall enough above coordinates for passenger name pills / driver pointer).
- * Coordinates framed with this padding will stay inside that central rectangle instead of hiding
- * behind buttons or banners, and will never invert even on short viewports.
+ * Computes MapLibre viewport padding that keeps framed coordinates clear of the top and bottom UI
+ * overlays without shrinking the usable viewport too much.
+ * - `'selected'` uses extra clearance so the driver and active passenger sit comfortably in the
+ *   central safe area with room for pills/pointer.
+ * - `'all'` uses tighter margins so the general overview isn't zoomed unnecessarily far out.
  */
 export function safeViewportPadding(params: {
   mapWidth: number;
   mapHeight: number;
   topOverlayHeight: number;
   bottomOverlayHeight: number;
+  mode?: 'all' | 'selected';
 }): FitPadding {
-  const { mapWidth, mapHeight, topOverlayHeight, bottomOverlayHeight } = params;
-  let top = Math.round(topOverlayHeight + MARKER_TOP_CLEARANCE);
-  let bottom = Math.round(bottomOverlayHeight + MARKER_BOTTOM_CLEARANCE);
-  let horizontal = Math.round(Math.max(MIN_HORIZONTAL_PADDING, mapWidth > 0 ? mapWidth * 0.15 : MIN_HORIZONTAL_PADDING));
+  const { mapWidth, mapHeight, topOverlayHeight, bottomOverlayHeight, mode = 'selected' } = params;
+  const topClearance = mode === 'all' ? ALL_TOP_CLEARANCE : SELECTED_TOP_CLEARANCE;
+  const bottomClearance = mode === 'all' ? ALL_BOTTOM_CLEARANCE : SELECTED_BOTTOM_CLEARANCE;
+  const baseHorizontal = mode === 'all' ? ALL_HORIZONTAL_PADDING : SELECTED_HORIZONTAL_PADDING;
+
+  let top = Math.round(topOverlayHeight + topClearance);
+  let bottom = Math.round(bottomOverlayHeight + bottomClearance);
+  let horizontal = baseHorizontal;
 
   if (mapHeight > 0) {
     const maxVertical = Math.max(0, Math.round(mapHeight * (1 - MIN_SAFE_HEIGHT_RATIO)));

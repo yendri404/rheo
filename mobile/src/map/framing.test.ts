@@ -59,17 +59,38 @@ describe('framingForMany', () => {
 });
 
 describe('safeViewportPadding', () => {
-  it('clears top and bottom UI overlays with marker clearance on a typical phone screen', () => {
+  it('clears top and bottom UI overlays with marker clearance when focusing a passenger', () => {
     const pad = safeViewportPadding({
       mapWidth: 400,
       mapHeight: 840,
       topOverlayHeight: 160,
       bottomOverlayHeight: 190,
+      mode: 'selected',
     });
-    assert.equal(pad.top, 232);
-    assert.equal(pad.bottom, 226);
-    assert.equal(pad.left, 88);
-    assert.equal(pad.right, 88);
+    assert.equal(pad.top, 204);
+    assert.equal(pad.bottom, 210);
+    assert.equal(pad.left, 56);
+    assert.equal(pad.right, 56);
+  });
+
+  it('uses tighter margins for the general overview so the map is not zoomed too far out', () => {
+    const allPad = safeViewportPadding({
+      mapWidth: 400,
+      mapHeight: 840,
+      topOverlayHeight: 160,
+      bottomOverlayHeight: 190,
+      mode: 'all',
+    });
+    const selectedPad = safeViewportPadding({
+      mapWidth: 400,
+      mapHeight: 840,
+      topOverlayHeight: 160,
+      bottomOverlayHeight: 190,
+      mode: 'selected',
+    });
+    assert.ok(allPad.top < selectedPad.top);
+    assert.ok(allPad.bottom < selectedPad.bottom);
+    assert.ok(allPad.left < selectedPad.left);
   });
 
   it('clamps padding proportionally on short viewports so the central safe rectangle never collapses', () => {
@@ -79,8 +100,8 @@ describe('safeViewportPadding', () => {
       topOverlayHeight: 180,
       bottomOverlayHeight: 200,
     });
-    assert.ok(pad.top + pad.bottom <= Math.round(420 * 0.72));
-    assert.ok(pad.left + pad.right <= Math.round(320 * 0.64));
+    assert.ok(pad.top + pad.bottom <= Math.round(420 * 0.64));
+    assert.ok(pad.left + pad.right <= Math.round(320 * 0.5));
     assert.ok(pad.top > 0 && pad.bottom > 0);
   });
 });
