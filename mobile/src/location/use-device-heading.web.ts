@@ -3,8 +3,7 @@ import {
   dampHeading,
   headingFromDeviceOrientation,
   headingFromQuaternion,
-  normalizeHeading,
-  shortestAngleDelta,
+  shouldEmitHeading,
 } from './heading';
 
 type IOSDeviceOrientationEvent = typeof DeviceOrientationEvent & {
@@ -28,14 +27,14 @@ type AbsoluteOrientationSensorCtor = new (options?: {
   referenceFrame?: 'device' | 'screen';
 }) => AbsoluteOrientationSensorLike;
 
-/** Smooth liquid-compass time constant (ms) driven at 60 fps by requestAnimationFrame. */
-const DAMPING_TAU_MS = 380;
-/** Caps max angular speed so sudden magnetometer glitches can't whip the icon around. */
-const MAX_SLEW_DEG_PER_SEC = 140;
-/** Stop the animation loop once within this tolerance of the filtered target (0% idle CPU). */
-const SETTLE_EPSILON_DEG = 0.15;
-/** Circular moving-average window on raw sensor samples to remove high-frequency jitter smoothly. */
-const RAW_WINDOW_SIZE = 6;
+/** Calm liquid-compass damping (ms) and max turn speed (deg/s) so magnetic glitches can't spin the icon. */
+const DAMPING_TAU_MS = 650;
+const MAX_SLEW_DEG_PER_SEC = 90;
+/** Ignore tiny hand-tremor jitter before feeding the damper (keeps the needle rock-solid at rest). */
+const INPUT_DEADBAND_DEG = 5;
+/** Smooth 30 Hz local UI updates while moving; network sends stay throttled separately (1 s driver / 2 s passenger). */
+const MIN_EMIT_INTERVAL_MS = 33;
+const MIN_EMIT_DELTA_DEG = 0.5;
 
 function currentScreenAngle(): number {
   if (typeof window === 'undefined') return 0;
@@ -43,39 +42,25 @@ function currentScreenAngle(): number {
   return typeof angle === 'number' && Number.isFinite(angle) ? angle : 0;
 }
 
-function circularMean(samples: number[]): number {
-  let sinSum = 0;
-  let cosSum = 0;
-  for (const deg of samples) {
-    const rad = (deg * Math.PI) / 180;
-    sinSum += Math.sin(rad);
-    cosSum += Math.cos(rad);
-  }
-  return normalizeHeading((Math.atan2(sinSum, cosSum) * 180) / Math.PI);
-}
-
 /**
- * Web compass heading hook: reads Earth-referenced compass sensors with 3D tilt compensation,
- * averages raw sensor jitter, and glides the displayed angle at 60 fps via `requestAnimationFrame`
- * so rotation is silky-smooth with zero stepping or deadband jerks.
+ * Web compass heading hook: uses Earth-referenced compass sensors with 3D tilt compensation
+ * and fluid damping so holding the phone at any angle stays steady and synced to true North.
+ *
+ * Priority:
+ * 1. W3C `AbsoluteOrientationSensor` (Android Chrome hardware-fused quaternion compass, zero gimbal lock)
+ * 2. `deviceorientationabsolute` (Android Chrome) / `webkitCompassHeading` (iOS Safari) with 3D tilt compensation
  */
 export function useDeviceHeading(enabled: boolean): number | null {
   const [heading, setHeading] = useState<number | null>(null);
-  const rawWindowRef = useRef<number[]>([]);
-  const targetRef = useRef<number | null>(null);
-  const displayRef = useRef<number | null>(null);
-  const frameRef = useRef<number | null>(null);
-  const lastFrameAtRef = useRef<number>(0);
+  const smoothedRef = useRef<number | null>(null);
+  const lastSampleAtRef = useRef<number>(0);
+  const emittedRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') {
-      rawWindowRef.current = [];
-      targetRef.current = null;
-      displayRef.current = null;
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
+      smoothedRef.current = null;
+      lastSampleAtRef.current = 0;
+      emittedRef.current = { heading: null, at: 0 };
       setHeading(null);
       return;
     }
@@ -86,55 +71,27 @@ export function useDeviceHeading(enabled: boolean): number | null {
     let receivedAbsolute = false;
     let onFirstGesture: (() => void) | null = null;
 
-    const tick = (now: number) => {
-      if (disposed) return;
-      const target = targetRef.current;
-      const current = displayRef.current;
-      if (target === null || current === null) {
-        frameRef.current = null;
-        return;
-      }
-
-      const dt = lastFrameAtRef.current > 0 ? Math.min(64, Math.max(4, now - lastFrameAtRef.current)) : 16;
-      lastFrameAtRef.current = now;
-
-      const delta = shortestAngleDelta(current, target);
-      if (Math.abs(delta) <= SETTLE_EPSILON_DEG) {
-        displayRef.current = target;
-        setHeading(target);
-        frameRef.current = null;
-        return;
-      }
-
-      const next = dampHeading(current, target, dt, DAMPING_TAU_MS, MAX_SLEW_DEG_PER_SEC);
-      displayRef.current = next;
-      setHeading(next);
-      frameRef.current = requestAnimationFrame(tick);
-    };
-
-    const ensureLoop = () => {
-      if (frameRef.current === null && !disposed) {
-        lastFrameAtRef.current = performance.now();
-        frameRef.current = requestAnimationFrame(tick);
-      }
-    };
-
     const pushRawHeading = (raw: number | null) => {
       if (disposed || raw === null || !Number.isFinite(raw)) return;
-      const normalized = normalizeHeading(raw);
-      const win = rawWindowRef.current;
-      win.push(normalized);
-      if (win.length > RAW_WINDOW_SIZE) win.shift();
-      const averaged = circularMean(win);
-      targetRef.current = averaged;
+      const now = performance.now();
+      const dt = lastSampleAtRef.current > 0 ? now - lastSampleAtRef.current : DAMPING_TAU_MS;
+      lastSampleAtRef.current = now;
 
-      if (displayRef.current === null) {
-        displayRef.current = averaged;
-        setHeading(averaged);
+      if (smoothedRef.current !== null && !shouldEmitHeading(smoothedRef.current, raw, INPUT_DEADBAND_DEG)) {
         return;
       }
-      if (Math.abs(shortestAngleDelta(displayRef.current, averaged)) > SETTLE_EPSILON_DEG) {
-        ensureLoop();
+
+      const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS, MAX_SLEW_DEG_PER_SEC);
+      smoothedRef.current = next;
+
+      const sinceEmit = now - emittedRef.current.at;
+      if (
+        emittedRef.current.heading === null ||
+        (sinceEmit >= MIN_EMIT_INTERVAL_MS &&
+          shouldEmitHeading(emittedRef.current.heading, next, MIN_EMIT_DELTA_DEG))
+      ) {
+        emittedRef.current = { heading: next, at: now };
+        setHeading(next);
       }
     };
 
@@ -233,10 +190,6 @@ export function useDeviceHeading(enabled: boolean): number | null {
 
     return () => {
       disposed = true;
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
       if (onFirstGesture) {
         window.removeEventListener('touchend', onFirstGesture, true);
         window.removeEventListener('click', onFirstGesture, true);

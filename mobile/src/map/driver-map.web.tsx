@@ -70,8 +70,6 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const selfPositionRef = useRef<LatLng | null>(null);
-  const selfHeadingRef = useRef<number | null>(selfHeading);
-  selfHeadingRef.current = selfHeading;
   const selfGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
   const driverGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
   const staleRef = useRef(stale);
@@ -85,8 +83,8 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
 
-  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null) {
-    const fc = singlePointGeoJson(point, {});
+  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading: number) {
+    const fc = singlePointGeoJson(point, { heading });
     driverGeoJsonRef.current = fc;
     const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(fc);
@@ -127,7 +125,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
               MARKER_IMAGE_IDS.passengerDot,
             ],
             'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
-            'icon-rotate': selfHeadingRef.current ?? 0,
+            'icon-rotate': ['get', 'heading'],
             'icon-rotation-alignment': 'map',
             'icon-pitch-alignment': 'map',
             'icon-anchor': 'center',
@@ -146,7 +144,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
           layout: {
             'icon-image': MARKER_IMAGE_IDS.driver,
             'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
-            'icon-rotate': driverHeadingRef.current,
+            'icon-rotate': ['get', 'heading'],
             'icon-rotation-alignment': 'map',
             'icon-pitch-alignment': 'map',
             'icon-anchor': 'center',
@@ -188,7 +186,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
 
     if (!from) {
       shownRef.current = target;
-      syncDriverSource(map, target);
+      syncDriverSource(map, target, driverHeadingRef.current);
       map.jumpTo(cameraFor(map, target, selfPositionRef.current));
       return;
     }
@@ -196,7 +194,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     if (prefersReducedMotion()) {
       shownRef.current = target;
-      syncDriverSource(map, target);
+      syncDriverSource(map, target, driverHeadingRef.current);
       if (followRef.current) map.jumpTo(cameraFor(map, target, selfPositionRef.current));
       return;
     }
@@ -205,40 +203,34 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       const t = Math.min(1, (time - startedAt) / GLIDE_MS);
       const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
       shownRef.current = point;
-      syncDriverSource(map, point);
+      syncDriverSource(map, point, driverHeadingRef.current);
       if (followRef.current) map.jumpTo(cameraFor(map, point, selfPositionRef.current));
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
     };
     frameRef.current = requestAnimationFrame(step);
   }, [position]);
 
-  // Rotate the driver icon directly via layout property (zero GeoJSON Web Worker round-trip).
+  // Smoothly update the driver icon's rotation between 1 s server updates.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.getLayer(DRIVER_LAYER_ID)) return;
-    map.setLayoutProperty(DRIVER_LAYER_ID, 'icon-rotate', smoothDriverHeading);
+    if (!map || !shownRef.current) return;
+    syncDriverSource(map, shownRef.current, smoothDriverHeading);
   }, [smoothDriverHeading]);
 
   selfPositionRef.current = self;
 
-  const hasSelfHeading = selfHeading !== null;
-
-  // Update the passenger's GeoJSON only when position or cone visibility changes (not on every rotation frame).
+  // Update the passenger's own marker position and live compass heading.
   useEffect(() => {
-    const fc = singlePointGeoJson(self, { hasHeading: hasSelfHeading });
+    const fc = singlePointGeoJson(self, {
+      heading: selfHeading ?? 0,
+      hasHeading: selfHeading !== null,
+    });
     selfGeoJsonRef.current = fc;
     const map = mapRef.current;
     if (!map) return;
     const source = map.getSource(SELF_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(fc);
-  }, [self, hasSelfHeading]);
-
-  // Rotate the passenger's own cone directly on the GPU at 60 fps (zero GeoJSON re-tiling).
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || selfHeading === null || !map.getLayer(SELF_LAYER_ID)) return;
-    map.setLayoutProperty(SELF_LAYER_ID, 'icon-rotate', selfHeading);
-  }, [selfHeading]);
+  }, [self, selfHeading]);
 
   // Re-frame when the passenger moves (not on every compass turn).
   useEffect(() => {
