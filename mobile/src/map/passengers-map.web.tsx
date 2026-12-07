@@ -22,13 +22,13 @@ const PIN_WIDTH = 42;
 const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
 const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 
-type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
+type FocusMode = 'all' | 'selected';
 
 type PassengerPinStyle = {
   label: string;
   fullName: string;
+  isSelected: boolean;
   isNearest: boolean;
-  isFocused: boolean;
   distanceText: string | null;
 };
 
@@ -105,15 +105,15 @@ function createPassengerPin(onSelect: () => void): { element: HTMLElement; updat
   wrapper.appendChild(tail);
   wrapper.appendChild(dot);
 
-  function update({ label, fullName, isNearest, isFocused, distanceText }: PassengerPinStyle) {
-    const showDistance = (isNearest || isFocused) && distanceText !== null;
+  function update({ label, fullName, isSelected, isNearest, distanceText }: PassengerPinStyle) {
+    const showDistance = (isSelected || isNearest) && distanceText !== null;
     pill.textContent = showDistance ? `${label} · ${distanceText}` : label;
     wrapper.setAttribute(
       'aria-label',
       showDistance ? `Pasajero ${fullName}, a ${distanceText}` : `Pasajero ${fullName}`,
     );
 
-    if (isNearest) {
+    if (isSelected) {
       Object.assign(pill.style, {
         background: colors.accent,
         color: colors.dark,
@@ -129,8 +129,8 @@ function createPassengerPin(onSelect: () => void): { element: HTMLElement; updat
         background: colors.accent,
         border: `3px solid ${colors.dark}`,
       });
-      wrapper.style.zIndex = isFocused ? '16' : '12';
-    } else if (isFocused) {
+      wrapper.style.zIndex = '16';
+    } else if (isNearest) {
       Object.assign(pill.style, {
         background: colors.primary,
         color: colors.white,
@@ -146,7 +146,7 @@ function createPassengerPin(onSelect: () => void): { element: HTMLElement; updat
         background: colors.primary,
         border: `3px solid ${colors.white}`,
       });
-      wrapper.style.zIndex = '15';
+      wrapper.style.zIndex = '12';
     } else {
       Object.assign(pill.style, {
         background: colors.dark,
@@ -172,19 +172,29 @@ function createPassengerPin(onSelect: () => void): { element: HTMLElement; updat
 
 type FitPadding = { top: number; bottom: number; left: number; right: number };
 
+function resolveSelectedPassenger(
+  driver: LatLng | null,
+  passengers: ReadonlyArray<PassengerMarker>,
+  selectedUserId: string | null,
+): PassengerMarker | null {
+  if (selectedUserId) {
+    const match = passengers.find((p) => p.userId === selectedUserId);
+    if (match) return match;
+  }
+  return nearestPassenger(driver, passengers)?.passenger ?? null;
+}
+
 function cameraFor(
   map: MapLibreMap,
   driver: LatLng | null,
   passengers: ReadonlyArray<PassengerMarker>,
   focusMode: FocusMode,
+  selectedUserId: string | null,
   padding: FitPadding,
 ) {
   let framing = null;
-  if (focusMode.kind === 'nearest') {
-    const nearest = nearestPassenger(driver, passengers);
-    framing = driver && nearest ? framingFor(driver, nearest.passenger) : framingForMany(driver, passengers);
-  } else if (focusMode.kind === 'passenger') {
-    const target = passengers.find((p) => p.userId === focusMode.userId) ?? null;
+  if (focusMode === 'selected') {
+    const target = resolveSelectedPassenger(driver, passengers, selectedUserId);
     if (target) {
       framing = driver ? framingFor(driver, target) : framingForMany(null, [target]);
     } else {
@@ -234,8 +244,10 @@ export function PassengersMap({
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
-  const focusModeRef = useRef<FocusMode>({ kind: 'all' });
-  const [focusMode, setFocusMode] = useState<FocusMode>({ kind: 'all' });
+  const focusModeRef = useRef<FocusMode>('all');
+  const [focusMode, setFocusMode] = useState<FocusMode>('all');
+  const selectedUserIdRef = useRef<string | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
   const fitPadding = useMemo<FitPadding>(
     () =>
@@ -254,14 +266,18 @@ export function PassengersMap({
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
-  const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
-  const routeTarget = useMemo(() => {
-    if (focusedId) {
-      const target = passengers.find((p) => p.userId === focusedId);
-      if (target) return { userId: target.userId, lat: target.lat, lng: target.lng };
-    }
-    return nearest ? { userId: nearest.passenger.userId, lat: nearest.passenger.lat, lng: nearest.passenger.lng } : null;
-  }, [focusedId, passengers, nearest]);
+  const selectedPassenger = useMemo(
+    () => resolveSelectedPassenger(driverPosition, passengers, selectedUserId),
+    [driverPosition, passengers, selectedUserId],
+  );
+  const selectedId = selectedPassenger?.userId ?? null;
+  const routeTarget = useMemo(
+    () =>
+      selectedPassenger
+        ? { userId: selectedPassenger.userId, lat: selectedPassenger.lat, lng: selectedPassenger.lng }
+        : null,
+    [selectedPassenger],
+  );
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
   const activeRoute = useMemo(
     () => (drivingRoute ? trimRouteToDriver(drivingRoute, driverPosition) : null),
@@ -271,19 +287,44 @@ export function PassengersMap({
   const routeGeoJsonRef = useRef(routeGeoJson);
   routeGeoJsonRef.current = routeGeoJson;
 
-  function focusOn(mode: FocusMode) {
+  function applyFocus(mode: FocusMode, nextSelectedUserId: string | null) {
+    selectedUserIdRef.current = nextSelectedUserId;
+    setSelectedUserId(nextSelectedUserId);
     focusModeRef.current = mode;
     setFocusMode(mode);
     followRef.current = true;
     setFollowing(true);
     const map = mapRef.current;
     if (!map) return;
-    const cam = cameraFor(map, shownRef.current ?? driverPosition, passengersRef.current, mode, fitPaddingRef.current);
+    const cam = cameraFor(
+      map,
+      shownRef.current ?? driverPosition,
+      passengersRef.current,
+      mode,
+      nextSelectedUserId,
+      fitPaddingRef.current,
+    );
     if (cam) map.easeTo({ ...cam, duration: 500 });
   }
 
-  const focusOnRef = useRef(focusOn);
-  focusOnRef.current = focusOn;
+  function selectPassenger(userId: string) {
+    applyFocus('selected', userId);
+  }
+
+  function selectNearest() {
+    applyFocus('selected', null);
+  }
+
+  function focusSelected() {
+    applyFocus('selected', selectedUserIdRef.current);
+  }
+
+  function focusAll() {
+    applyFocus('all', selectedUserIdRef.current);
+  }
+
+  const selectPassengerRef = useRef(selectPassenger);
+  selectPassengerRef.current = selectPassenger;
 
   useEffect(() => {
     const container = containerRef.current as unknown as HTMLElement | null;
@@ -347,7 +388,14 @@ export function PassengersMap({
         .setLngLat(target)
         .addTo(map);
       shownRef.current = target;
-      const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
+      const cam = cameraFor(
+        map,
+        target,
+        passengersRef.current,
+        focusModeRef.current,
+        selectedUserIdRef.current,
+        fitPaddingRef.current,
+      );
       if (cam) map.jumpTo(cam);
       return;
     }
@@ -358,7 +406,14 @@ export function PassengersMap({
       driverMarkerRef.current.setLngLat(target);
       shownRef.current = target;
       if (followRef.current) {
-        const cam = cameraFor(map, target, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
+        const cam = cameraFor(
+          map,
+          target,
+          passengersRef.current,
+          focusModeRef.current,
+          selectedUserIdRef.current,
+          fitPaddingRef.current,
+        );
         if (cam) map.jumpTo(cam);
       }
       return;
@@ -370,7 +425,14 @@ export function PassengersMap({
       driverMarkerRef.current?.setLngLat(point);
       shownRef.current = point;
       if (followRef.current) {
-        const cam = cameraFor(map, point, passengersRef.current, focusModeRef.current, fitPaddingRef.current);
+        const cam = cameraFor(
+          map,
+          point,
+          passengersRef.current,
+          focusModeRef.current,
+          selectedUserIdRef.current,
+          fitPaddingRef.current,
+        );
         if (cam) map.jumpTo(cam);
       }
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
@@ -378,14 +440,14 @@ export function PassengersMap({
     frameRef.current = requestAnimationFrame(step);
   }, [driverPosition]);
 
-  // If the driver focused a specific passenger who has since been picked up, return to showing all.
+  // Once the selected passenger is picked up, clear the manual selection so the route
+  // automatically recalculates to the next closest passenger.
   useEffect(() => {
-    if (focusMode.kind === 'passenger' && !passengers.some((p) => p.userId === focusMode.userId)) {
-      const next: FocusMode = { kind: 'all' };
-      focusModeRef.current = next;
-      setFocusMode(next);
+    if (selectedUserId !== null && !passengers.some((p) => p.userId === selectedUserId)) {
+      selectedUserIdRef.current = null;
+      setSelectedUserId(null);
     }
-  }, [passengers, focusMode]);
+  }, [passengers, selectedUserId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -398,17 +460,16 @@ export function PassengersMap({
       }
     }
     const nearestId = nearest?.passenger.userId ?? null;
-    const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
 
     for (const p of passengers) {
+      const isSelected = p.userId === selectedId;
       const isNearest = p.userId === nearestId;
-      const isFocused = p.userId === focusedId;
       const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
       const pinState: PassengerPinStyle = {
         label: labels[p.userId] ?? p.name,
         fullName: p.name,
+        isSelected,
         isNearest,
-        isFocused,
         distanceText: dist,
       };
       const existing = passengerMarkersRef.current.get(p.userId);
@@ -416,7 +477,7 @@ export function PassengersMap({
         existing.marker.setLngLat({ lng: p.lng, lat: p.lat });
         existing.update(pinState);
       } else {
-        const pin = createPassengerPin(() => focusOnRef.current({ kind: 'passenger', userId: p.userId }));
+        const pin = createPassengerPin(() => selectPassengerRef.current(p.userId));
         pin.update(pinState);
         const marker = new Marker({ element: pin.element, anchor: 'bottom' })
           .setLngLat({ lng: p.lng, lat: p.lat })
@@ -424,7 +485,7 @@ export function PassengersMap({
         passengerMarkersRef.current.set(p.userId, { marker, update: pin.update });
       }
     }
-  }, [passengers, labels, nearest, driverPosition, focusMode]);
+  }, [passengers, labels, nearest, driverPosition, selectedId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -438,21 +499,33 @@ export function PassengersMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !followRef.current) return;
-    const cam = cameraFor(map, shownRef.current, passengers, focusModeRef.current, fitPaddingRef.current);
+    const cam = cameraFor(
+      map,
+      shownRef.current,
+      passengers,
+      focusModeRef.current,
+      selectedUserIdRef.current,
+      fitPaddingRef.current,
+    );
     if (cam) map.jumpTo(cam);
-  }, [passengers]);
+  }, [passengers, selectedUserId]);
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
   const nearestId = nearest?.passenger.userId ?? null;
-  const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
-  const nearestRouteSummary =
-    activeRoute && nearestId && routeTargetUserId === nearestId
+  const selectedLabel = selectedPassenger ? labels[selectedPassenger.userId] ?? selectedPassenger.name : null;
+  const selectedDistanceMeters =
+    driverPosition && selectedPassenger ? distanceMeters(driverPosition, selectedPassenger) : null;
+  const selectedRouteSummary =
+    activeRoute && selectedId && routeTargetUserId === selectedId
       ? `${formatDistance(activeRoute.distanceMeters)} · ${formatDuration(activeRoute.durationSeconds)}`
-      : nearest
-        ? formatDistance(nearest.distanceMeters)
+      : selectedDistanceMeters !== null
+        ? formatDistance(selectedDistanceMeters)
         : null;
-  const showAllButton = (focusMode.kind !== 'all' || !following) && passengers.length > 1;
-  const hasMapControls = Boolean((nearest && nearestLabel) || (hasAnyPosition && !following));
+  const selectedButtonPrefix = selectedId !== null && selectedId === nearestId ? 'Más cercano' : 'Destino';
+  const showAllButton = (focusMode !== 'all' || !following) && passengers.length > 1;
+  const showNearestButton = nearest !== null && passengers.length > 1;
+  const hasSecondaryControls = showAllButton || showNearestButton;
+  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
   const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
 
   return (
@@ -470,24 +543,39 @@ export function PassengersMap({
       )}
       {(hasMapControls || bottomAction) && (
         <View style={[styles.bottomOverlay, { bottom: bottomOffset }]} pointerEvents="box-none">
-          {nearest && nearestLabel ? (
+          {selectedPassenger && selectedLabel ? (
             <View style={styles.controls} pointerEvents="box-none">
-              {showAllButton && (
-                <Pressable
-                  onPress={() => focusOn({ kind: 'all' })}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-                >
-                  <Text style={styles.recenterText}>Ver todos</Text>
-                </Pressable>
+              {hasSecondaryControls && (
+                <View style={styles.secondaryRow} pointerEvents="box-none">
+                  {showAllButton && (
+                    <Pressable
+                      onPress={focusAll}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                    >
+                      <Text style={styles.recenterText}>Ver todos</Text>
+                    </Pressable>
+                  )}
+                  {showNearestButton && (
+                    <Pressable
+                      onPress={selectNearest}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.recenter, styles.nearestChip, pressed && styles.btnPressed]}
+                    >
+                      <Text style={styles.recenterText}>Más cercano</Text>
+                    </Pressable>
+                  )}
+                </View>
               )}
               <Pressable
-                onPress={() => focusOn({ kind: 'nearest' })}
+                onPress={focusSelected}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
               >
                 <Text style={styles.nearestText} numberOfLines={1}>
-                  {`Más cercano: ${nearestLabel} · ${nearestRouteSummary}`}
+                  {selectedRouteSummary
+                    ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
+                    : `${selectedButtonPrefix}: ${selectedLabel}`}
                 </Text>
               </Pressable>
             </View>
@@ -495,7 +583,7 @@ export function PassengersMap({
             hasAnyPosition &&
             !following && (
               <Pressable
-                onPress={() => focusOn({ kind: 'all' })}
+                onPress={focusAll}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
               >
@@ -543,6 +631,17 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'flex-start',
     gap: 8,
+    width: '100%',
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    width: '100%',
+  },
+  nearestChip: {
+    marginLeft: 'auto',
   },
   bottomAction: {
     width: '100%',

@@ -23,7 +23,19 @@ const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
 const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
-type FocusMode = { kind: 'all' } | { kind: 'nearest' } | { kind: 'passenger'; userId: string };
+type FocusMode = 'all' | 'selected';
+
+function resolveSelectedPassenger(
+  driver: LatLng | null,
+  passengers: ReadonlyArray<PassengerMarker>,
+  selectedUserId: string | null,
+): PassengerMarker | null {
+  if (selectedUserId) {
+    const match = passengers.find((p) => p.userId === selectedUserId);
+    if (match) return match;
+  }
+  return nearestPassenger(driver, passengers)?.passenger ?? null;
+}
 
 export function NativePassengersMap({
   driverPosition,
@@ -43,8 +55,10 @@ export function NativePassengersMap({
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
-  const focusModeRef = useRef<FocusMode>({ kind: 'all' });
-  const [focusMode, setFocusMode] = useState<FocusMode>({ kind: 'all' });
+  const focusModeRef = useRef<FocusMode>('all');
+  const [focusMode, setFocusMode] = useState<FocusMode>('all');
+  const selectedUserIdRef = useRef<string | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const passengersRef = useRef(passengers);
   passengersRef.current = passengers;
 
@@ -66,14 +80,14 @@ export function NativePassengersMap({
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
 
-  function framingForMode(driver: LatLng | null, list: ReadonlyArray<PassengerMarker>, mode: FocusMode): Framing | null {
-    if (mode.kind === 'nearest') {
-      const closest = nearestPassenger(driver, list);
-      if (driver && closest) return framingFor(driver, closest.passenger);
-      return framingForMany(driver, list);
-    }
-    if (mode.kind === 'passenger') {
-      const target = list.find((p) => p.userId === mode.userId) ?? null;
+  function framingForMode(
+    driver: LatLng | null,
+    list: ReadonlyArray<PassengerMarker>,
+    mode: FocusMode,
+    activeSelectedUserId: string | null,
+  ): Framing | null {
+    if (mode === 'selected') {
+      const target = resolveSelectedPassenger(driver, list, activeSelectedUserId);
       if (target) return driver ? framingFor(driver, target) : framingForMany(null, [target]);
     }
     return framingForMany(driver, list);
@@ -99,10 +113,14 @@ export function NativePassengersMap({
 
     if (!from || reduceMotion) {
       show(target);
-      if (followRef.current) moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current), 0);
+      if (followRef.current) {
+        moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), 0);
+      }
       return;
     }
-    if (followRef.current) moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current), GLIDE_MS);
+    if (followRef.current) {
+      moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), GLIDE_MS);
+    }
     const startedAt = Date.now();
     const step = () => {
       const t = Math.min(1, (Date.now() - startedAt) / GLIDE_MS);
@@ -116,20 +134,23 @@ export function NativePassengersMap({
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
   }, []);
 
-  // If the driver focused a specific passenger who has since been picked up, return to showing all.
+  // Once the selected passenger is picked up, clear the manual selection so the route
+  // automatically recalculates to the next closest passenger.
   useEffect(() => {
-    if (focusMode.kind === 'passenger' && !passengers.some((p) => p.userId === focusMode.userId)) {
-      const next: FocusMode = { kind: 'all' };
-      focusModeRef.current = next;
-      setFocusMode(next);
+    if (selectedUserId !== null && !passengers.some((p) => p.userId === selectedUserId)) {
+      selectedUserIdRef.current = null;
+      setSelectedUserId(null);
     }
-  }, [passengers, focusMode]);
+  }, [passengers, selectedUserId]);
 
   useEffect(() => {
     if (ready && followRef.current) {
-      moveCamera(framingForMode(shownRef.current, passengers, focusModeRef.current), reduceMotion ? 0 : 500);
+      moveCamera(
+        framingForMode(shownRef.current, passengers, focusModeRef.current, selectedUserIdRef.current),
+        reduceMotion ? 0 : 500,
+      );
     }
-  }, [passengers, reduceMotion, ready]);
+  }, [passengers, selectedUserId, reduceMotion, ready]);
 
   const onRegionWillChange = useCallback(({ nativeEvent }: { nativeEvent: { userInteraction: boolean } }) => {
     if (!nativeEvent.userInteraction) return;
@@ -138,50 +159,80 @@ export function NativePassengersMap({
   }, []);
   const onStyleLoaded = useCallback(() => setReady(true), []);
 
-  function focusOn(mode: FocusMode) {
+  function applyFocus(mode: FocusMode, nextSelectedUserId: string | null) {
+    selectedUserIdRef.current = nextSelectedUserId;
+    setSelectedUserId(nextSelectedUserId);
     focusModeRef.current = mode;
     setFocusMode(mode);
     followRef.current = true;
     setFollowing(true);
-    moveCamera(framingForMode(shownRef.current ?? driverPosition, passengersRef.current, mode), reduceMotion ? 0 : 500);
+    moveCamera(
+      framingForMode(shownRef.current ?? driverPosition, passengersRef.current, mode, nextSelectedUserId),
+      reduceMotion ? 0 : 500,
+    );
+  }
+
+  function selectPassenger(userId: string) {
+    applyFocus('selected', userId);
+  }
+
+  function selectNearest() {
+    applyFocus('selected', null);
+  }
+
+  function focusSelected() {
+    applyFocus('selected', selectedUserIdRef.current);
+  }
+
+  function focusAll() {
+    applyFocus('all', selectedUserIdRef.current);
   }
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
   const nearestId = nearest?.passenger.userId ?? null;
-  const focusedId = focusMode.kind === 'passenger' ? focusMode.userId : null;
-  const nearestLabel = nearest ? labels[nearest.passenger.userId] ?? nearest.passenger.name : null;
-  const showAllButton = (focusMode.kind !== 'all' || !following) && passengers.length > 1;
-  const routeTarget = useMemo(() => {
-    if (focusedId) {
-      const target = passengers.find((p) => p.userId === focusedId);
-      if (target) return { userId: target.userId, lat: target.lat, lng: target.lng };
-    }
-    return nearest ? { userId: nearest.passenger.userId, lat: nearest.passenger.lat, lng: nearest.passenger.lng } : null;
-  }, [focusedId, passengers, nearest]);
+  const selectedPassenger = useMemo(
+    () => resolveSelectedPassenger(driverPosition, passengers, selectedUserId),
+    [driverPosition, passengers, selectedUserId],
+  );
+  const selectedId = selectedPassenger?.userId ?? null;
+  const selectedLabel = selectedPassenger ? labels[selectedPassenger.userId] ?? selectedPassenger.name : null;
+  const showAllButton = (focusMode !== 'all' || !following) && passengers.length > 1;
+  const showNearestButton = nearest !== null && passengers.length > 1;
+  const hasSecondaryControls = showAllButton || showNearestButton;
+  const routeTarget = useMemo(
+    () =>
+      selectedPassenger
+        ? { userId: selectedPassenger.userId, lat: selectedPassenger.lat, lng: selectedPassenger.lng }
+        : null,
+    [selectedPassenger],
+  );
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
   const activeRoute = useMemo(
     () => (drivingRoute ? trimRouteToDriver(drivingRoute, driverPosition) : null),
     [drivingRoute, driverPosition],
   );
   const routeGeoJson = useMemo(() => routeToGeoJson(activeRoute), [activeRoute]);
-  const nearestRouteSummary =
-    activeRoute && nearestId && routeTargetUserId === nearestId
+  const selectedDistanceMeters =
+    driverPosition && selectedPassenger ? distanceMeters(driverPosition, selectedPassenger) : null;
+  const selectedRouteSummary =
+    activeRoute && selectedId && routeTargetUserId === selectedId
       ? `${formatDistance(activeRoute.distanceMeters)} · ${formatDuration(activeRoute.durationSeconds)}`
-      : nearest
-        ? formatDistance(nearest.distanceMeters)
+      : selectedDistanceMeters !== null
+        ? formatDistance(selectedDistanceMeters)
         : null;
+  const selectedButtonPrefix = selectedId !== null && selectedId === nearestId ? 'Más cercano' : 'Destino';
 
-  // Render nearest and focused passengers last so their name pills sit above other markers.
+  // Render selected and nearest passengers last so their name pills sit above other markers.
   const orderedPassengers = useMemo(() => {
     const rank = (userId: string) => {
-      if (userId === focusedId) return 2;
+      if (userId === selectedId) return 2;
       if (userId === nearestId) return 1;
       return 0;
     };
     return [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
-  }, [passengers, nearestId, focusedId]);
+  }, [passengers, nearestId, selectedId]);
 
-  const hasMapControls = Boolean((nearest && nearestLabel) || (hasAnyPosition && !following));
+  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
   const bottomOffset = (fullBleed ? insets.bottom : 0) + 12;
 
   return (
@@ -217,17 +268,23 @@ export function NativePassengersMap({
           </GeoJSONSource>
         )}
         {orderedPassengers.map((p) => {
+          const isSelected = p.userId === selectedId;
           const isNearest = p.userId === nearestId;
-          const isFocused = p.userId === focusedId;
           const label = labels[p.userId] ?? p.name;
           const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
-          const showDistance = (isNearest || isFocused) && dist !== null;
+          const showDistance = (isSelected || isNearest) && dist !== null;
           const displayText = showDistance ? `${label} · ${dist}` : label;
 
           return (
-            <Marker key={p.userId} id={`passenger-${p.userId}`} lngLat={[p.lng, p.lat]} anchor="bottom">
+            <Marker
+              key={p.userId}
+              id={`passenger-${p.userId}`}
+              lngLat={[p.lng, p.lat]}
+              anchor="bottom"
+              onPress={() => selectPassenger(p.userId)}
+            >
               <Pressable
-                onPress={() => focusOn({ kind: 'passenger', userId: p.userId })}
+                onPress={() => selectPassenger(p.userId)}
                 accessibilityRole="button"
                 accessibilityLabel={showDistance ? `Pasajero ${p.name}, a ${dist}` : `Pasajero ${p.name}`}
                 style={styles.passengerMarker}
@@ -235,13 +292,13 @@ export function NativePassengersMap({
                 <View
                   style={[
                     styles.passengerPill,
-                    isNearest ? styles.passengerPillNearest : isFocused ? styles.passengerPillFocused : null,
+                    isSelected ? styles.passengerPillNearest : isNearest ? styles.passengerPillFocused : null,
                   ]}
                 >
                   <Text
                     style={[
                       styles.passengerName,
-                      isNearest ? styles.passengerNameNearest : isFocused ? styles.passengerNameFocused : null,
+                      isSelected ? styles.passengerNameNearest : isNearest ? styles.passengerNameFocused : null,
                     ]}
                     numberOfLines={1}
                   >
@@ -251,13 +308,13 @@ export function NativePassengersMap({
                 <View
                   style={[
                     styles.passengerTail,
-                    isNearest ? styles.passengerTailNearest : null,
+                    isSelected ? styles.passengerTailNearest : null,
                   ]}
                 />
                 <View
                   style={[
                     styles.passengerDot,
-                    isNearest ? styles.passengerDotNearest : isFocused ? styles.passengerDotFocused : null,
+                    isSelected ? styles.passengerDotNearest : isNearest ? styles.passengerDotFocused : null,
                   ]}
                 />
               </Pressable>
@@ -284,24 +341,39 @@ export function NativePassengersMap({
       )}
       {(hasMapControls || bottomAction) && (
         <View style={[styles.bottomOverlay, { bottom: bottomOffset }]} pointerEvents="box-none">
-          {nearest && nearestLabel ? (
+          {selectedPassenger && selectedLabel ? (
             <View style={styles.controls} pointerEvents="box-none">
-              {showAllButton && (
-                <Pressable
-                  onPress={() => focusOn({ kind: 'all' })}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-                >
-                  <Text style={styles.recenterText}>Ver todos</Text>
-                </Pressable>
+              {hasSecondaryControls && (
+                <View style={styles.secondaryRow} pointerEvents="box-none">
+                  {showAllButton && (
+                    <Pressable
+                      onPress={focusAll}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                    >
+                      <Text style={styles.recenterText}>Ver todos</Text>
+                    </Pressable>
+                  )}
+                  {showNearestButton && (
+                    <Pressable
+                      onPress={selectNearest}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.recenter, styles.nearestChip, pressed && styles.btnPressed]}
+                    >
+                      <Text style={styles.recenterText}>Más cercano</Text>
+                    </Pressable>
+                  )}
+                </View>
               )}
               <Pressable
-                onPress={() => focusOn({ kind: 'nearest' })}
+                onPress={focusSelected}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
               >
                 <Text style={styles.nearestText} numberOfLines={1}>
-                  {`Más cercano: ${nearestLabel} · ${nearestRouteSummary}`}
+                  {selectedRouteSummary
+                    ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
+                    : `${selectedButtonPrefix}: ${selectedLabel}`}
                 </Text>
               </Pressable>
             </View>
@@ -309,7 +381,7 @@ export function NativePassengersMap({
             hasAnyPosition &&
             !following && (
               <Pressable
-                onPress={() => focusOn({ kind: 'all' })}
+                onPress={focusAll}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
               >
@@ -447,6 +519,17 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'flex-start',
     gap: 8,
+    width: '100%',
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    width: '100%',
+  },
+  nearestChip: {
+    marginLeft: 'auto',
   },
   bottomAction: {
     width: '100%',

@@ -24,10 +24,9 @@ export function useDrivingRoute(
   });
   const mountedRef = useRef(true);
   const lastRef = useRef<LastRouteSnapshot | null>(null);
-  const inFlightRef = useRef(false);
+  const inFlightTargetIdRef = useRef<string | null>(null);
+  const requestIdRef = useRef(0);
   const disabledUntilRef = useRef(0);
-  const latestTargetIdRef = useRef<string | null>(target?.userId ?? null);
-  latestTargetIdRef.current = target?.userId ?? null;
   const fetchRouteRef = useRef(fetchRoute);
   fetchRouteRef.current = fetchRoute;
 
@@ -40,17 +39,26 @@ export function useDrivingRoute(
 
   useEffect(() => {
     if (!driverPosition || !target || !fetchRouteRef.current) {
+      requestIdRef.current += 1;
+      inFlightTargetIdRef.current = null;
       lastRef.current = null;
       setState((prev) => (prev.route === null && prev.targetUserId === null ? prev : { route: null, targetUserId: null }));
       return;
     }
 
+    const targetChanged = lastRef.current !== null && lastRef.current.targetUserId !== target.userId;
+    if (targetChanged) {
+      lastRef.current = null;
+      setState((prev) => (prev.targetUserId === target.userId ? prev : { route: null, targetUserId: null }));
+    }
+
     const nowMs = Date.now();
     if (nowMs < disabledUntilRef.current) return;
-    if (inFlightRef.current) return;
+    if (inFlightTargetIdRef.current === target.userId) return;
     if (!shouldRefreshRoute(lastRef.current, driverPosition, target, nowMs)) return;
 
-    inFlightRef.current = true;
+    const requestId = ++requestIdRef.current;
+    inFlightTargetIdRef.current = target.userId;
     const origin = { lat: driverPosition.lat, lng: driverPosition.lng };
     const destination = { lat: target.lat, lng: target.lng };
     const targetUserId = target.userId;
@@ -58,8 +66,8 @@ export function useDrivingRoute(
     fetchRouteRef
       .current(origin, destination)
       .then((res) => {
-        // Ignore only if unmounted or the driver switched to a different target while this request ran.
-        if (!mountedRef.current || latestTargetIdRef.current !== targetUserId) return;
+        // Ignore if unmounted or superseded by a newer route request (e.g. driver tapped another passenger).
+        if (!mountedRef.current || requestIdRef.current !== requestId) return;
         if (res.route) {
           lastRef.current = {
             targetUserId,
@@ -76,11 +84,13 @@ export function useDrivingRoute(
         }
       })
       .catch(() => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || requestIdRef.current !== requestId) return;
         disabledUntilRef.current = Date.now() + ERROR_BACKOFF_MS;
       })
       .finally(() => {
-        inFlightRef.current = false;
+        if (requestIdRef.current === requestId) {
+          inFlightTargetIdRef.current = null;
+        }
       });
   }, [driverPosition, target?.userId, target?.lat, target?.lng]);
 
