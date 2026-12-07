@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
-import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption, TripReport } from '../api/types';
+import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
-import { useLocalDriverPosition } from '../location/driver-position-store';
+import { useLocalDriverPosition, type LocalDriverPosition } from '../location/driver-position-store';
+import { useDeviceHeading } from '../location/use-device-heading';
 import { useDriverTracking } from '../location/use-driver-tracking';
 import { PassengersMap, type PassengerMarker } from '../map/passengers-map';
-import { passengersToAutoConfirm, type LatLng } from '../map/proximity';
+import { passengersToAutoConfirm } from '../map/proximity';
 import { usePassengerLocations } from '../realtime/use-passenger-locations';
 import { useTripState } from '../realtime/use-trip-state';
 import { saveTripPdf } from '../reports/save-trip-pdf';
@@ -86,16 +87,19 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   // Only pickup routes share GPS; passengers of dropoff routes have no map.
   const isPickupTrip = state?.activeTrip?.route.kind === 'pickup';
   const tracking = useDriverTracking(isPickupTrip);
+  const deviceHeading = useDeviceHeading(isPickupTrip);
   const localDriverPosition = useLocalDriverPosition();
-  const [remoteDriverPosition, setRemoteDriverPosition] = useState<LatLng | null>(null);
+  const [remoteDriverPosition, setRemoteDriverPosition] = useState<LocalDriverPosition | null>(null);
   // Prefer local device GPS; fall back to remote driver-position (e.g. simulate-pickup while browser GPS is blocked).
   const driverPosition = localDriverPosition ?? remoteDriverPosition;
+  const driverHeading = deviceHeading ?? driverPosition?.heading ?? null;
   const passengerLocations = usePassengerLocations(
     session.token,
     state?.activeTrip?.id ?? null,
     isPickupTrip,
     localDriverPosition,
     setRemoteDriverPosition,
+    driverHeading,
   );
   const autoConfirmInFlightRef = useRef<Set<string>>(new Set());
   const setStateRef = useRef(setState);
@@ -108,7 +112,15 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
     for (const passenger of activeTrip.passengers) {
       if (passenger.confirmed) continue;
       const loc = passengerLocations[passenger.userId];
-      if (loc) markers.push({ userId: passenger.userId, name: passenger.name, lat: loc.lat, lng: loc.lng });
+      if (loc) {
+        markers.push({
+          userId: passenger.userId,
+          name: passenger.name,
+          lat: loc.lat,
+          lng: loc.lng,
+          heading: loc.heading,
+        });
+      }
     }
     return markers;
   }, [activeTrip, passengerLocations]);
@@ -387,6 +399,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         <StatusBar style="dark" />
         <PassengersMap
           driverPosition={driverPosition}
+          driverHeading={driverHeading}
           passengers={waitingMarkers}
           height="fill"
           fullBleed
@@ -603,21 +616,3 @@ const styles = StyleSheet.create({
   exportBtnPressed: { opacity: 0.8 },
   exportBtnLabel: { fontFamily: fonts.bold, fontSize: 15, color: colors.primary },
 });
-
-function formatPlainReport(report: TripReport): string {
-  const date = new Date(report.startedAt).toLocaleDateString('es-VE', { dateStyle: 'medium' });
-  const timeLabel = report.route.kind === 'pickup' ? 'Recogido' : 'Parada';
-  const lines = [
-    `Rheo · ${report.companyName}`,
-    `Ruta: ${report.route.name} (${report.route.kind === 'pickup' ? 'Recogida' : 'Destino'})`,
-    `Fecha: ${date}`,
-    '',
-    ...report.passengers.map((p) => {
-      const time = p.confirmedAt
-        ? new Date(p.confirmedAt).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: true })
-        : 'Pendiente';
-      return `${p.order}. ${p.name} — ${timeLabel}: ${time}`;
-    }),
-  ];
-  return lines.join('\n');
-}

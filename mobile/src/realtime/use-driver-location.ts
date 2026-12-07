@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { wsUrl } from '../api/api-url';
+import { shouldEmitHeading } from '../location/heading';
 import type { LatLng } from '../map/proximity';
 import { isStale, measuredAt, SILENT_SOCKET_MS } from './driver-position';
 
@@ -10,19 +11,30 @@ export type DriverPosition = { lat: number; lng: number; heading: number | null;
 const MAX_BACKOFF_MS = 15_000;
 /** Brief delay after sending `auth` so the server finishes authenticating before receiving `passenger-position`. */
 const AUTH_SETTLE_MS = 350;
+/** Minimum interval between heading-only WS updates (backend throttles at 500 ms). */
+const HEADING_SEND_INTERVAL_MS = 750;
+const HEADING_SEND_MIN_DELTA = 10;
 
 /**
- * Live driver position from /ws/location, and shares the passenger's own position back to the
- * driver while `enabled` (waiting for pickup). The server enforces that only joined, unconfirmed
- * passengers can share and only the trip's driver receives it.
+ * Live driver position from /ws/location, and shares the passenger's own position + compass heading
+ * back to the driver while `enabled` (waiting for pickup). The server enforces that only joined,
+ * unconfirmed passengers can share and only the trip's driver receives it.
  */
-export function useDriverLocation(token: string, enabled: boolean, ownPosition: LatLng | null = null) {
+export function useDriverLocation(
+  token: string,
+  enabled: boolean,
+  ownPosition: LatLng | null = null,
+  ownHeading: number | null = null,
+) {
   const [position, setPosition] = useState<DriverPosition | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const socketRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const ownPositionRef = useRef<LatLng | null>(ownPosition);
   ownPositionRef.current = ownPosition;
+  const ownHeadingRef = useRef<number | null>(ownHeading);
+  ownHeadingRef.current = ownHeading;
+  const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
 
   useEffect(() => {
     if (!enabled) {
@@ -38,9 +50,10 @@ export function useDriverLocation(token: string, enabled: boolean, ownPosition: 
     let authTimer: ReturnType<typeof setTimeout> | undefined;
     let lastActivity = Date.now();
 
-    function sendOwnPosition(target: WebSocket, pos: LatLng | null) {
+    function sendOwnPosition(target: WebSocket, pos: LatLng | null, heading: number | null) {
       if (!pos || target.readyState !== WebSocket.OPEN) return;
-      target.send(JSON.stringify({ type: 'passenger-position', lat: pos.lat, lng: pos.lng }));
+      lastSentHeadingRef.current = { heading, at: Date.now() };
+      target.send(JSON.stringify({ type: 'passenger-position', lat: pos.lat, lng: pos.lng, heading }));
     }
 
     function connect() {
@@ -56,7 +69,7 @@ export function useDriverLocation(token: string, enabled: boolean, ownPosition: 
         authTimer = setTimeout(() => {
           if (disposed || socketRef.current !== current) return;
           readyRef.current = true;
-          sendOwnPosition(current, ownPositionRef.current);
+          sendOwnPosition(current, ownPositionRef.current, ownHeadingRef.current);
         }, AUTH_SETTLE_MS);
       };
       current.onmessage = (event) => {
@@ -122,8 +135,24 @@ export function useDriverLocation(token: string, enabled: boolean, ownPosition: 
   useEffect(() => {
     const socket = socketRef.current;
     if (!enabled || !ownPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'passenger-position', lat: ownPosition.lat, lng: ownPosition.lng }));
+    const heading = ownHeadingRef.current;
+    lastSentHeadingRef.current = { heading, at: Date.now() };
+    socket.send(JSON.stringify({ type: 'passenger-position', lat: ownPosition.lat, lng: ownPosition.lng, heading }));
   }, [enabled, ownPosition]);
+
+  // Relay compass/gyro turns (throttled) so the driver sees where the passenger is looking.
+  useEffect(() => {
+    const socket = socketRef.current;
+    const pos = ownPositionRef.current;
+    if (!enabled || !pos || ownHeading === null || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const elapsed = Date.now() - lastSentHeadingRef.current.at;
+    if (elapsed < HEADING_SEND_INTERVAL_MS) return;
+    if (!shouldEmitHeading(lastSentHeadingRef.current.heading, ownHeading, HEADING_SEND_MIN_DELTA)) return;
+    lastSentHeadingRef.current = { heading: ownHeading, at: Date.now() };
+    socket.send(JSON.stringify({ type: 'passenger-position', lat: pos.lat, lng: pos.lng, heading: ownHeading }));
+  }, [enabled, ownHeading]);
 
   // Re-evaluate staleness even when no message arrives, and right away when the app returns to the
   // screen (timers are paused in the background, so `now` would be minutes old).

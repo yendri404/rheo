@@ -1,11 +1,19 @@
-import { Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl';
+import { Map as MapLibreMap, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { bearingDegrees } from '../location/heading';
 import type { DriverPosition } from '../realtime/use-driver-location';
 import { colors, fonts } from '../ui/theme';
-import { driverPointerHeightForWidth, driverPointerOffset, driverPointerSvgHtml } from './driver-pointer';
+import { registerWebMarkerImages } from './load-marker-images.web';
 import { MapFrame } from './map-frame';
+import {
+  DRIVER_ICON_SIZE_EXPRESSION,
+  EMPTY_FEATURE_COLLECTION,
+  MARKER_IMAGE_IDS,
+  PASSENGER_ICON_SIZE_EXPRESSION,
+  singlePointGeoJson,
+} from './map-markers';
 import type { LatLng } from './proximity';
 
 export type DriverMapProps = {
@@ -13,8 +21,10 @@ export type DriverMapProps = {
   stale: boolean;
   /** The driver is within ~200 m of the passenger: the border turns yellow. */
   near: boolean;
-  /** The passenger's own position, shown as a small dot. Never leaves the device. */
+  /** The passenger's own position, shown as the passenger marker. */
   self: LatLng | null;
+  /** Live compass/gyro heading of the passenger in degrees clockwise from North, or null if unavailable. */
+  selfHeading?: number | null;
   height?: number | 'fill';
 };
 
@@ -24,8 +34,8 @@ const ZOOM = 15;
 const MAP_HEIGHT = 320;
 /** Never zoom in further than this when framing driver + passenger (they may be a few meters apart). */
 const MAX_FIT_ZOOM = 17;
-/** Pixels around the framed markers; the driver pointer sits ~82px above its tip, the attribution ~50px at the bottom. */
-const FIT_PADDING = { top: 96, bottom: 84, left: 40, right: 40 };
+/** Pixels around the framed markers; extra bottom room for the attribution box. */
+const FIT_PADDING = { top: 64, bottom: 84, left: 44, right: 44 };
 
 // Metro does not emit MapLibre's worker, so it is served from public/ (see scripts/sync-maplibre-worker.mjs).
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
@@ -33,36 +43,10 @@ if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
 
-/** Driver GPS pointer (`pointer.svg`): exact triangle tip sits on the geographic point. */
-const PIN_WIDTH = 46;
-const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
-const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
-
-/** Driver GPS pointer pin. Source artwork: `mobile/assets/pointer.svg`. */
-function createPin(): HTMLElement {
-  const el = document.createElement('div');
-  el.setAttribute('aria-label', 'Ubicación del chofer');
-  el.style.width = `${PIN_WIDTH}px`;
-  el.style.height = `${PIN_HEIGHT}px`;
-  el.style.transition = 'opacity 300ms';
-  el.innerHTML = driverPointerSvgHtml(PIN_WIDTH);
-  return el;
-}
-
-/** The passenger's own position: a small dark dot with a white ring. */
-function createSelfDot(): HTMLElement {
-  const el = document.createElement('div');
-  el.setAttribute('aria-label', 'Tu ubicación');
-  Object.assign(el.style, {
-    width: '16px',
-    height: '16px',
-    borderRadius: '50%',
-    background: colors.dark,
-    border: `3px solid ${colors.white}`,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.4)',
-  });
-  return el;
-}
+const SELF_SOURCE_ID = 'self-source';
+const SELF_LAYER_ID = 'self-icon';
+const DRIVER_SOURCE_ID = 'driver-source';
+const DRIVER_LAYER_ID = 'driver-icon';
 
 /**
  * Camera that keeps both the driver and the passenger in view (zooming in as the driver gets
@@ -81,21 +65,29 @@ function cameraFor(map: MapLibreMap, driver: LatLng, self: LatLng | null) {
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: DriverMapProps) {
+export function DriverMap({ position, stale, near, self, selfHeading = null, height = MAP_HEIGHT }: DriverMapProps) {
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const markerRef = useRef<Marker | null>(null);
-  const selfRef = useRef<Marker | null>(null);
-  // Latest passenger position, read by the glide animation without re-creating it.
   const selfPositionRef = useRef<LatLng | null>(null);
-  const shownRef = useRef<{ lng: number; lat: number } | null>(null);
+  const selfGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
+  const driverGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
+  const staleRef = useRef(stale);
+  staleRef.current = stale;
+  const shownRef = useRef<LatLng | null>(null);
+  const driverHeadingRef = useRef<number>(0);
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
 
-  // Create the map once.
+  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading: number) {
+    const fc = singlePointGeoJson(point, { heading });
+    driverGeoJsonRef.current = fc;
+    const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData(fc);
+  }
+
+  // Create the map once with GPU symbol layers (zero pan delay, native rotation & zoom scaling).
   useEffect(() => {
-    // On web a View renders a DOM element, which is what MapLibre mounts into.
     const container = containerRef.current as unknown as HTMLElement | null;
     if (!container) return;
     const map = new MapLibreMap({
@@ -103,7 +95,6 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
       style: MAP_STYLE,
       center: [-66.9146, 10.5061],
       zoom: ZOOM,
-      // Keep a flat top-down map: no tilt, no rotate (OpenFreeMap liberty ships fill-extrusion buildings).
       pitch: 0,
       maxPitch: 0,
       dragRotate: false,
@@ -113,6 +104,53 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
     map.on('style.load', () => {
       for (const layer of map.getStyle().layers ?? []) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
+      registerWebMarkerImages(map);
+
+      if (!map.getSource(SELF_SOURCE_ID)) {
+        map.addSource(SELF_SOURCE_ID, { type: 'geojson', data: selfGeoJsonRef.current });
+        map.addLayer({
+          id: SELF_LAYER_ID,
+          type: 'symbol',
+          source: SELF_SOURCE_ID,
+          layout: {
+            'icon-image': [
+              'case',
+              ['==', ['get', 'hasHeading'], true],
+              MARKER_IMAGE_IDS.passenger,
+              MARKER_IMAGE_IDS.passengerDot,
+            ],
+            'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+            'icon-rotate': ['get', 'heading'],
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-anchor': 'center',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+        });
+      }
+
+      if (!map.getSource(DRIVER_SOURCE_ID)) {
+        map.addSource(DRIVER_SOURCE_ID, { type: 'geojson', data: driverGeoJsonRef.current });
+        map.addLayer({
+          id: DRIVER_LAYER_ID,
+          type: 'symbol',
+          source: DRIVER_SOURCE_ID,
+          layout: {
+            'icon-image': MARKER_IMAGE_IDS.driver,
+            'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+            'icon-rotate': ['get', 'heading'],
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-anchor': 'center',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+          paint: {
+            'icon-opacity': staleRef.current ? 0.45 : 1,
+          },
+        });
       }
     });
     map.on('dragstart', () => {
@@ -124,41 +162,44 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       map.remove();
       mapRef.current = null;
-      markerRef.current = null;
-      selfRef.current = null;
       shownRef.current = null;
     };
   }, []);
 
-  // Move the pin: glide from where it is to the new fix.
+  // Glide the driver marker to each new fix.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !position) return;
-    const target = { lng: position.lng, lat: position.lat };
+    const target: LatLng = { lng: position.lng, lat: position.lat };
+    const from = shownRef.current;
 
-    if (!markerRef.current) {
-      markerRef.current = new Marker({ element: createPin(), anchor: 'bottom', offset: PIN_OFFSET })
-        .setLngLat(target)
-        .addTo(map);
+    if (typeof position.heading === 'number' && Number.isFinite(position.heading)) {
+      driverHeadingRef.current = position.heading;
+    } else if (from) {
+      const movedBearing = bearingDegrees(from, target);
+      if (movedBearing !== null) driverHeadingRef.current = movedBearing;
+    }
+
+    if (!from) {
       shownRef.current = target;
+      syncDriverSource(map, target, driverHeadingRef.current);
       map.jumpTo(cameraFor(map, target, selfPositionRef.current));
       return;
     }
 
-    const from = shownRef.current ?? target;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     if (prefersReducedMotion()) {
-      markerRef.current.setLngLat(target);
       shownRef.current = target;
+      syncDriverSource(map, target, driverHeadingRef.current);
       if (followRef.current) map.jumpTo(cameraFor(map, target, selfPositionRef.current));
       return;
     }
     const startedAt = performance.now();
     const step = (time: number) => {
       const t = Math.min(1, (time - startedAt) / GLIDE_MS);
-      const point = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
-      markerRef.current?.setLngLat(point);
+      const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
       shownRef.current = point;
+      syncDriverSource(map, point, driverHeadingRef.current);
       if (followRef.current) map.jumpTo(cameraFor(map, point, selfPositionRef.current));
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
     };
@@ -167,25 +208,31 @@ export function DriverMap({ position, stale, near, self, height = MAP_HEIGHT }: 
 
   selfPositionRef.current = self;
 
-  // The passenger's own dot.
+  // Update the passenger's own marker position and live compass heading.
   useEffect(() => {
+    const fc = singlePointGeoJson(self, {
+      heading: selfHeading ?? 0,
+      hasHeading: selfHeading !== null,
+    });
+    selfGeoJsonRef.current = fc;
     const map = mapRef.current;
     if (!map) return;
-    if (!self) {
-      selfRef.current?.remove();
-      selfRef.current = null;
-      return;
-    }
-    if (!selfRef.current) selfRef.current = new Marker({ element: createSelfDot() }).setLngLat(self).addTo(map);
-    else selfRef.current.setLngLat(self);
-    // Re-frame now too: the driver may be standing still between two fixes.
+    const source = map.getSource(SELF_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData(fc);
+  }, [self, selfHeading]);
+
+  // Re-frame when the passenger moves (not on every compass turn).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !self) return;
     if (followRef.current && shownRef.current) map.jumpTo(cameraFor(map, shownRef.current, self));
   }, [self]);
 
-  // Dim the pin when the location is outdated.
+  // Dim the driver icon when the location is outdated.
   useEffect(() => {
-    const el = markerRef.current?.getElement();
-    if (el) el.style.opacity = stale ? '0.45' : '1';
+    const map = mapRef.current;
+    if (!map || !map.getLayer(DRIVER_LAYER_ID)) return;
+    map.setPaintProperty(DRIVER_LAYER_ID, 'icon-opacity', stale ? 0.45 : 1);
   }, [stale, position]);
 
   function recenter() {

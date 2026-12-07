@@ -1,41 +1,59 @@
-import { Camera, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Camera, GeoJSONSource, Images, Layer, Map, type CameraRef } from '@maplibre/maplibre-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
+import { bearingDegrees } from '../location/heading';
 import { colors, fonts } from '../ui/theme';
 import type { DriverMapProps } from './driver-map';
-import { DriverPointer, driverPointerHeightForWidth, driverPointerOffset } from './driver-pointer';
 import { framingFor, type Framing } from './framing';
 import { MapFrame } from './map-frame';
+import {
+  DRIVER_ICON_SIZE_EXPRESSION,
+  MARKER_IMAGE_IDS,
+  PASSENGER_ICON_SIZE_EXPRESSION,
+  singlePointGeoJson,
+} from './map-markers';
 import type { LatLng } from './proximity';
 
 /** Free vector tiles, no API key (https://openfreemap.org). Same style as the web map. */
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
-/** Points around the framed markers; the driver pointer sits ~82pt above its tip. */
-const FIT_PADDING = { top: 96, bottom: 48, left: 40, right: 40 };
+const FIT_PADDING = { top: 64, bottom: 56, left: 44, right: 44 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_800;
-/** Driver GPS pointer (`pointer.svg`): exact triangle tip sits on the geographic point. */
-const PIN_WIDTH = 46;
-const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
-const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+const MAP_IMAGES = {
+  [MARKER_IMAGE_IDS.driver]: require('../../assets/driver-marker.png'),
+  [MARKER_IMAGE_IDS.passenger]: require('../../assets/passenger-marker.png'),
+  [MARKER_IMAGE_IDS.passengerDot]: require('../../assets/passenger-dot.png'),
+};
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 /**
  * Native live map (MapLibre, needs a development build; loaded through driver-map.tsx). Mirrors
- * driver-map.web.tsx: the pin glides between fixes, the camera keeps driver and passenger in view
- * until the user pans, and a button brings the camera back.
+ * driver-map.web.tsx: both icons render as GPU symbol layers (zero pan delay, native gyro rotation,
+ * and zoom-capped scaling for long routes), the driver glides between fixes, and the camera keeps
+ * driver and passenger in view until the user pans.
  */
-export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIGHT }: DriverMapProps) {
+export function NativeDriverMap({
+  position,
+  stale,
+  near,
+  self,
+  selfHeading = null,
+  height = MAP_HEIGHT,
+}: DriverMapProps) {
   const cameraRef = useRef<CameraRef>(null);
   const reduceMotion = useReducedMotion();
   // Android drops camera calls until the style has loaded, and the server replays the driver's last
   // position the moment the passenger connects, so the first framing is redone once the map is ready.
   const [ready, setReady] = useState(false);
-  // Where the pin is drawn right now (it trails `position` while gliding).
+  // Where the driver is drawn right now (it trails `position` while gliding).
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
+  const [driverHeading, setDriverHeading] = useState<number>(0);
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
@@ -54,11 +72,19 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
     else camera.easeTo({ center: framing.center, zoom: framing.zoom, duration, easing: 'linear' });
   }
 
-  // Glide the pin to each new fix; the camera follows with the same duration so both stay in step.
+  // Glide the driver icon to each new fix; the camera follows with the same duration so both stay in step.
   useEffect(() => {
     if (!position) return;
     const target = { lat: position.lat, lng: position.lng };
     const from = shownRef.current;
+
+    if (typeof position.heading === 'number' && Number.isFinite(position.heading)) {
+      setDriverHeading(position.heading);
+    } else if (from) {
+      const movedBearing = bearingDegrees(from, target);
+      if (movedBearing !== null) setDriverHeading(movedBearing);
+    }
+
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
 
     if (!from || reduceMotion) {
@@ -102,6 +128,23 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
     if (shownRef.current) moveCamera(framingFor(shownRef.current, selfRef.current), reduceMotion ? 0 : 500);
   }
 
+  const selfGeoJson = useMemo(
+    () =>
+      singlePointGeoJson(self, {
+        heading: selfHeading ?? 0,
+        hasHeading: selfHeading !== null,
+      }),
+    [self, selfHeading],
+  );
+
+  const driverGeoJson = useMemo(
+    () =>
+      singlePointGeoJson(shown, {
+        heading: driverHeading,
+      }),
+    [shown, driverHeading],
+  );
+
   return (
     <MapFrame near={near} height={height}>
       <Map
@@ -117,18 +160,51 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >
+        <Images images={MAP_IMAGES} />
         <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
-        {self && (
-          <Marker id="self" lngLat={[self.lng, self.lat]} anchor="center">
-            <View style={styles.selfDot} accessibilityLabel="Tu ubicación" />
-          </Marker>
+        {ready && (
+          <GeoJSONSource id="self-source" data={selfGeoJson}>
+            <Layer
+              id="self-icon"
+              type="symbol"
+              layout={{
+                'icon-image': [
+                  'case',
+                  ['==', ['get', 'hasHeading'], true],
+                  MARKER_IMAGE_IDS.passenger,
+                  MARKER_IMAGE_IDS.passengerDot,
+                ],
+                'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+                'icon-rotate': ['get', 'heading'],
+                'icon-rotation-alignment': 'map',
+                'icon-pitch-alignment': 'map',
+                'icon-anchor': 'center',
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+              }}
+            />
+          </GeoJSONSource>
         )}
-        {shown && (
-          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom" offset={PIN_OFFSET}>
-            <View style={[styles.pin, stale && styles.pinStale]} accessibilityLabel="Ubicación del chofer">
-              <DriverPointer width={PIN_WIDTH} />
-            </View>
-          </Marker>
+        {ready && (
+          <GeoJSONSource id="driver-source" data={driverGeoJson}>
+            <Layer
+              id="driver-icon"
+              type="symbol"
+              layout={{
+                'icon-image': MARKER_IMAGE_IDS.driver,
+                'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+                'icon-rotate': ['get', 'heading'],
+                'icon-rotation-alignment': 'map',
+                'icon-pitch-alignment': 'map',
+                'icon-anchor': 'center',
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+              }}
+              paint={{
+                'icon-opacity': stale ? 0.45 : 1,
+              }}
+            />
+          </GeoJSONSource>
         )}
       </Map>
       {!position && (
@@ -152,19 +228,6 @@ export function NativeDriverMap({ position, stale, near, self, height = MAP_HEIG
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  pin: {
-    width: PIN_WIDTH,
-    height: PIN_HEIGHT,
-  },
-  pinStale: { opacity: 0.45 },
-  selfDot: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: colors.dark,
-    borderWidth: 3,
-    borderColor: colors.white,
-  },
   overlay: {
     position: 'absolute',
     top: 0,

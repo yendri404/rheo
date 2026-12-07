@@ -1,13 +1,22 @@
-import { Map as MapLibreMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
+import { Map as MapLibreMap, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { bearingDegrees } from '../location/heading';
 import { colors, fonts } from '../ui/theme';
-import { driverPointerHeightForWidth, driverPointerOffset, driverPointerSvgHtml } from './driver-pointer';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany, safeViewportPadding, type FitPadding } from './framing';
+import { registerWebMarkerImages } from './load-marker-images.web';
 import { MapFrame } from './map-frame';
+import {
+  DRIVER_ICON_SIZE_EXPRESSION,
+  EMPTY_FEATURE_COLLECTION,
+  MARKER_IMAGE_IDS,
+  PASSENGER_ICON_SIZE_EXPRESSION,
+  PASSENGER_TEXT_SIZE_EXPRESSION,
+  singlePointGeoJson,
+} from './map-markers';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
@@ -18,157 +27,19 @@ const DEFAULT_MAP_HEIGHT = 420;
 const GLIDE_MS = 1_800;
 const FOCUS_ANIMATION_MS = 650;
 const ZERO_PADDING: FitPadding = { top: 0, bottom: 0, left: 0, right: 0 };
-const PIN_WIDTH = 42;
-const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
-const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 
 type FocusMode = 'all' | 'selected';
 
-type PassengerPinStyle = {
-  label: string;
-  fullName: string;
-  isSelected: boolean;
-  isNearest: boolean;
-  distanceText: string | null;
-};
-
-type ManagedPassengerMarker = {
-  marker: Marker;
-  update: (state: PassengerPinStyle) => void;
-};
-
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
 
-function createDriverPin(): HTMLElement {
-  const el = document.createElement('div');
-  el.setAttribute('aria-label', 'Tu ubicación');
-  el.style.width = `${PIN_WIDTH}px`;
-  el.style.height = `${PIN_HEIGHT}px`;
-  el.style.zIndex = '20';
-  el.style.pointerEvents = 'none';
-  el.innerHTML = driverPointerSvgHtml(PIN_WIDTH);
-  return el;
-}
-
-function createPassengerPin(onSelect: () => void): { element: HTMLElement; update: (state: PassengerPinStyle) => void } {
-  const wrapper = document.createElement('button');
-  wrapper.type = 'button';
-  Object.assign(wrapper.style, {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    background: 'transparent',
-    border: 'none',
-    padding: '4px',
-    margin: '0',
-    cursor: 'pointer',
-    outline: 'none',
-    touchAction: 'manipulation',
-  });
-  wrapper.addEventListener('click', (event) => {
-    event.stopPropagation();
-    onSelect();
-  });
-
-  const pill = document.createElement('div');
-  Object.assign(pill.style, {
-    fontFamily: fonts.bold,
-    borderRadius: '999px',
-    whiteSpace: 'nowrap',
-    maxWidth: '190px',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    letterSpacing: '0.2px',
-    boxShadow: '0 3px 10px rgba(0, 0, 0, 0.38)',
-    transition: 'background-color 180ms ease, color 180ms ease, border-color 180ms ease',
-  });
-
-  const tail = document.createElement('div');
-  Object.assign(tail.style, {
-    width: '0',
-    height: '0',
-    borderLeft: '7px solid transparent',
-    borderRight: '7px solid transparent',
-    marginTop: '-1px',
-    marginBottom: '2px',
-    filter: 'drop-shadow(0 2px 2px rgba(0, 0, 0, 0.25))',
-  });
-
-  const dot = document.createElement('div');
-  Object.assign(dot.style, {
-    borderRadius: '50%',
-    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.45)',
-    transition: 'background-color 180ms ease, border-color 180ms ease',
-  });
-
-  wrapper.appendChild(pill);
-  wrapper.appendChild(tail);
-  wrapper.appendChild(dot);
-
-  function update({ label, fullName, isSelected, isNearest, distanceText }: PassengerPinStyle) {
-    const showDistance = (isSelected || isNearest) && distanceText !== null;
-    pill.textContent = showDistance ? `${label} · ${distanceText}` : label;
-    wrapper.setAttribute(
-      'aria-label',
-      showDistance ? `Pasajero ${fullName}, a ${distanceText}` : `Pasajero ${fullName}`,
-    );
-
-    if (isSelected) {
-      Object.assign(pill.style, {
-        background: colors.accent,
-        color: colors.dark,
-        border: `2.5px solid ${colors.dark}`,
-        fontSize: '16px',
-        lineHeight: '20px',
-        padding: '6px 13px',
-      });
-      tail.style.borderTop = `8px solid ${colors.dark}`;
-      Object.assign(dot.style, {
-        width: '22px',
-        height: '22px',
-        background: colors.accent,
-        border: `3px solid ${colors.dark}`,
-      });
-      wrapper.style.zIndex = '16';
-    } else if (isNearest) {
-      Object.assign(pill.style, {
-        background: colors.primary,
-        color: colors.white,
-        border: `2.5px solid ${colors.white}`,
-        fontSize: '16px',
-        lineHeight: '20px',
-        padding: '6px 13px',
-      });
-      tail.style.borderTop = `8px solid ${colors.white}`;
-      Object.assign(dot.style, {
-        width: '22px',
-        height: '22px',
-        background: colors.primary,
-        border: `3px solid ${colors.white}`,
-      });
-      wrapper.style.zIndex = '12';
-    } else {
-      Object.assign(pill.style, {
-        background: colors.dark,
-        color: colors.white,
-        border: `2px solid ${colors.white}`,
-        fontSize: '15px',
-        lineHeight: '19px',
-        padding: '5px 12px',
-      });
-      tail.style.borderTop = `8px solid ${colors.white}`;
-      Object.assign(dot.style, {
-        width: '20px',
-        height: '20px',
-        background: colors.primary,
-        border: `3px solid ${colors.white}`,
-      });
-      wrapper.style.zIndex = '2';
-    }
-  }
-
-  return { element: wrapper, update };
-}
+const ROUTE_SOURCE_ID = 'driving-route';
+const ROUTE_CASING_LAYER_ID = 'driving-route-casing';
+const ROUTE_LINE_LAYER_ID = 'driving-route-line';
+const PASSENGERS_SOURCE_ID = 'passengers-source';
+const PASSENGER_ICON_LAYER_ID = 'passenger-icons';
+const PASSENGER_LABEL_LAYER_ID = 'passenger-labels';
+const DRIVER_SOURCE_ID = 'driver-source';
+const DRIVER_LAYER_ID = 'driver-icon';
 
 function resolveSelectedPassenger(
   driver: LatLng | null,
@@ -222,12 +93,9 @@ function cameraFor(
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-const ROUTE_SOURCE_ID = 'driving-route';
-const ROUTE_CASING_LAYER_ID = 'driving-route-casing';
-const ROUTE_LINE_LAYER_ID = 'driving-route-line';
-
 export function PassengersMap({
   driverPosition,
+  driverHeading = null,
   passengers,
   height = DEFAULT_MAP_HEIGHT,
   fullBleed = false,
@@ -238,11 +106,13 @@ export function PassengersMap({
   const insets = useSafeAreaInsets();
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const driverMarkerRef = useRef<Marker | null>(null);
-  const passengerMarkersRef = useRef<Map<string, ManagedPassengerMarker>>(new Map());
   const passengersRef = useRef<PassengerMarker[]>(passengers);
   passengersRef.current = passengers;
   const shownRef = useRef<LatLng | null>(null);
+  const driverHeadingRef = useRef<number | null>(driverHeading);
+  driverHeadingRef.current = driverHeading;
+  const movementHeadingRef = useRef<number>(0);
+  const driverGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
   const frameRef = useRef<number | null>(null);
   const animatingUntilRef = useRef(0);
   const followRef = useRef(true);
@@ -281,6 +151,7 @@ export function PassengersMap({
     [driverPosition, passengers, selectedUserId],
   );
   const selectedId = selectedPassenger?.userId ?? null;
+  const nearestId = nearest?.passenger.userId ?? null;
   const routeTarget = useMemo(
     () =>
       selectedPassenger
@@ -296,6 +167,47 @@ export function PassengersMap({
   const routeGeoJson = useMemo(() => routeToGeoJson(activeRoute), [activeRoute]);
   const routeGeoJsonRef = useRef(routeGeoJson);
   routeGeoJsonRef.current = routeGeoJson;
+
+  const passengersGeoJson = useMemo<GeoJSON.FeatureCollection<GeoJSON.Point>>(() => {
+    const rank = (userId: string) => (userId === selectedId ? 2 : userId === nearestId ? 1 : 0);
+    const ordered = [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
+    return {
+      type: 'FeatureCollection',
+      features: ordered.map((p) => {
+        const isSelected = p.userId === selectedId;
+        const isNearest = p.userId === nearestId;
+        const label = labels[p.userId] ?? p.name;
+        const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
+        const showDistance = (isSelected || isNearest) && dist !== null;
+        const displayText = showDistance ? `${label} · ${dist}` : label;
+        const hasHeading = typeof p.heading === 'number' && Number.isFinite(p.heading);
+        return {
+          type: 'Feature',
+          id: p.userId,
+          geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+          properties: {
+            userId: p.userId,
+            displayText,
+            tier: isSelected ? 'selected' : isNearest ? 'nearest' : 'other',
+            sortKey: rank(p.userId),
+            scale: isSelected ? 1.12 : 1.0,
+            hasHeading,
+            heading: hasHeading ? p.heading : 0,
+          },
+        };
+      }),
+    };
+  }, [passengers, labels, driverPosition, selectedId, nearestId]);
+  const passengersGeoJsonRef = useRef(passengersGeoJson);
+  passengersGeoJsonRef.current = passengersGeoJson;
+
+  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null) {
+    const heading = driverHeadingRef.current ?? movementHeadingRef.current;
+    const fc = singlePointGeoJson(point, { heading });
+    driverGeoJsonRef.current = fc;
+    const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData(fc);
+  }
 
   function easeToCamera(map: MapLibreMap, cam: ReturnType<typeof cameraFor>, duration = FOCUS_ANIMATION_MS) {
     if (!cam) return;
@@ -366,6 +278,8 @@ export function PassengersMap({
       for (const layer of map.getStyle().layers ?? []) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
       }
+      registerWebMarkerImages(map);
+
       if (!map.getSource(ROUTE_SOURCE_ID)) {
         map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: routeGeoJsonRef.current });
         map.addLayer({
@@ -383,6 +297,95 @@ export function PassengersMap({
           paint: { 'line-color': colors.primary, 'line-width': 5.5, 'line-opacity': 0.95 },
         });
       }
+
+      if (!map.getSource(PASSENGERS_SOURCE_ID)) {
+        map.addSource(PASSENGERS_SOURCE_ID, { type: 'geojson', data: passengersGeoJsonRef.current });
+        map.addLayer({
+          id: PASSENGER_ICON_LAYER_ID,
+          type: 'symbol',
+          source: PASSENGERS_SOURCE_ID,
+          layout: {
+            'icon-image': [
+              'case',
+              ['==', ['get', 'hasHeading'], true],
+              MARKER_IMAGE_IDS.passenger,
+              MARKER_IMAGE_IDS.passengerDot,
+            ],
+            'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+            'icon-rotate': ['get', 'heading'],
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-anchor': 'center',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'symbol-sort-key': ['get', 'sortKey'],
+          },
+        });
+        map.addLayer({
+          id: PASSENGER_LABEL_LAYER_ID,
+          type: 'symbol',
+          source: PASSENGERS_SOURCE_ID,
+          layout: {
+            'text-field': ['get', 'displayText'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': PASSENGER_TEXT_SIZE_EXPRESSION as unknown as number,
+            'text-anchor': 'bottom',
+            'text-offset': [0, -1.35],
+            'text-allow-overlap': true,
+            'text-ignore-placement': true,
+            'symbol-sort-key': ['get', 'sortKey'],
+          },
+          paint: {
+            'text-color': ['match', ['get', 'tier'], 'selected', colors.dark, colors.white],
+            'text-halo-color': [
+              'match',
+              ['get', 'tier'],
+              'selected',
+              colors.accent,
+              'nearest',
+              colors.primary,
+              colors.dark,
+            ],
+            'text-halo-width': 2.5,
+            'text-halo-blur': 0.4,
+          },
+        });
+
+        const handlePassengerClick = (event: { features?: Array<{ properties?: Record<string, unknown> }> }) => {
+          const userId = event.features?.[0]?.properties?.userId;
+          if (typeof userId === 'string') selectPassengerRef.current(userId);
+        };
+        const setPointer = () => {
+          map.getCanvas().style.cursor = 'pointer';
+        };
+        const clearPointer = () => {
+          map.getCanvas().style.cursor = '';
+        };
+        for (const layerId of [PASSENGER_ICON_LAYER_ID, PASSENGER_LABEL_LAYER_ID]) {
+          map.on('click', layerId, handlePassengerClick);
+          map.on('mouseenter', layerId, setPointer);
+          map.on('mouseleave', layerId, clearPointer);
+        }
+      }
+
+      if (!map.getSource(DRIVER_SOURCE_ID)) {
+        map.addSource(DRIVER_SOURCE_ID, { type: 'geojson', data: driverGeoJsonRef.current });
+        map.addLayer({
+          id: DRIVER_LAYER_ID,
+          type: 'symbol',
+          source: DRIVER_SOURCE_ID,
+          layout: {
+            'icon-image': MARKER_IMAGE_IDS.driver,
+            'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+            'icon-rotate': ['get', 'heading'],
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-anchor': 'center',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+        });
+      }
     });
     map.on('dragstart', () => {
       followRef.current = false;
@@ -391,25 +394,26 @@ export function PassengersMap({
     mapRef.current = map;
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-      for (const entry of passengerMarkersRef.current.values()) entry.marker.remove();
-      passengerMarkersRef.current.clear();
       map.remove();
       mapRef.current = null;
-      driverMarkerRef.current = null;
       shownRef.current = null;
     };
   }, []);
 
+  // Glide the driver marker between GPS fixes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !driverPosition) return;
-    const target = { lng: driverPosition.lng, lat: driverPosition.lat };
+    const target: LatLng = { lng: driverPosition.lng, lat: driverPosition.lat };
+    const from = shownRef.current;
+    if (from) {
+      const movedBearing = bearingDegrees(from, target);
+      if (movedBearing !== null) movementHeadingRef.current = movedBearing;
+    }
 
-    if (!driverMarkerRef.current) {
-      driverMarkerRef.current = new Marker({ element: createDriverPin(), anchor: 'bottom', offset: PIN_OFFSET })
-        .setLngLat(target)
-        .addTo(map);
+    if (!from) {
       shownRef.current = target;
+      syncDriverSource(map, target);
       const cam = cameraFor(
         map,
         target,
@@ -422,11 +426,10 @@ export function PassengersMap({
       return;
     }
 
-    const from = shownRef.current ?? target;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     if (prefersReducedMotion()) {
-      driverMarkerRef.current.setLngLat(target);
       shownRef.current = target;
+      syncDriverSource(map, target);
       if (followRef.current) {
         const cam = cameraFor(
           map,
@@ -443,9 +446,9 @@ export function PassengersMap({
     const startedAt = performance.now();
     const step = (time: number) => {
       const t = Math.min(1, (time - startedAt) / GLIDE_MS);
-      const point = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
-      driverMarkerRef.current?.setLngLat(point);
+      const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
       shownRef.current = point;
+      syncDriverSource(map, point);
       if (followRef.current && time >= animatingUntilRef.current) {
         const cam = cameraFor(
           map,
@@ -461,6 +464,13 @@ export function PassengersMap({
     };
     frameRef.current = requestAnimationFrame(step);
   }, [driverPosition]);
+
+  // Update driver rotation immediately as the compass/gyro turns (without restarting glide).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !shownRef.current) return;
+    syncDriverSource(map, shownRef.current);
+  }, [driverHeading]);
 
   // Once the selected passenger is picked up, clear the manual selection so the route
   // automatically recalculates to the next closest passenger and smoothly re-frames.
@@ -486,46 +496,13 @@ export function PassengersMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const activeIds = new Set(passengers.map((p) => p.userId));
-    for (const [id, entry] of passengerMarkersRef.current) {
-      if (!activeIds.has(id)) {
-        entry.marker.remove();
-        passengerMarkersRef.current.delete(id);
-      }
-    }
-    const nearestId = nearest?.passenger.userId ?? null;
-
-    for (const p of passengers) {
-      const isSelected = p.userId === selectedId;
-      const isNearest = p.userId === nearestId;
-      const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
-      const pinState: PassengerPinStyle = {
-        label: labels[p.userId] ?? p.name,
-        fullName: p.name,
-        isSelected,
-        isNearest,
-        distanceText: dist,
-      };
-      const existing = passengerMarkersRef.current.get(p.userId);
-      if (existing) {
-        existing.marker.setLngLat({ lng: p.lng, lat: p.lat });
-        existing.update(pinState);
-      } else {
-        const pin = createPassengerPin(() => selectPassengerRef.current(p.userId));
-        pin.update(pinState);
-        const marker = new Marker({ element: pin.element, anchor: 'bottom' })
-          .setLngLat({ lng: p.lng, lat: p.lat })
-          .addTo(map);
-        passengerMarkersRef.current.set(p.userId, { marker, update: pin.update });
-      }
-    }
-  }, [passengers, labels, nearest, driverPosition, selectedId]);
+    const source = map.getSource(PASSENGERS_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData(passengersGeoJson);
+  }, [passengersGeoJson]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    // Do not gate on `map.isStyleLoaded()` — in MapLibre GL JS that returns false while map tiles
-    // are still streaming in (e.g. right after `jumpTo`), which would silently drop the route update.
     const source = map.getSource(ROUTE_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(routeGeoJson);
   }, [routeGeoJson]);
@@ -545,7 +522,6 @@ export function PassengersMap({
   }, [passengers]);
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
-  const nearestId = nearest?.passenger.userId ?? null;
   const selectedLabel = selectedPassenger ? labels[selectedPassenger.userId] ?? selectedPassenger.name : null;
   const selectedDistanceMeters =
     driverPosition && selectedPassenger ? distanceMeters(driverPosition, selectedPassenger) : null;

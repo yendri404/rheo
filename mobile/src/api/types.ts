@@ -76,27 +76,6 @@ export type PassengerState = {
 };
 export type TripStateView = DriverState | PassengerState;
 
-export type TripReportPassenger = {
-  order: number;
-  userId: string;
-  name: string;
-  address: string;
-  joinedAt: string;
-  confirmedAt: string | null;
-};
-
-export type TripReport = {
-  id: string;
-  companyId: string;
-  companyName: string;
-  driverName: string | null;
-  route: Route;
-  status: 'active' | 'finished';
-  startedAt: string;
-  finishedAt: string | null;
-  passengers: TripReportPassenger[];
-};
-
 export type DrivingRoute = {
   distanceMeters: number;
   durationSeconds: number;

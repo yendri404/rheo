@@ -29,7 +29,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   lastSent = null;
   const onPosition = ({ coords }: GeolocationPosition) => {
     latest = coords;
-    publishLocalDriverPosition({ lat: coords.latitude, lng: coords.longitude });
+    publishLocalDriverPosition(toPositionReport(coords));
     maybeSend();
   };
   let fellBack = false;

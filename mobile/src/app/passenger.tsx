@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { PassengerState } from '../api/types';
+import { useDeviceHeading } from '../location/use-device-heading';
 import { DriverMap } from '../map/driver-map';
 import { useDriverProximity } from '../map/use-driver-proximity';
 import { prepareLocalNotifications } from '../notifications/local';
@@ -68,7 +69,8 @@ function PassengerScreen() {
   // Dropoff routes have no map or GPS at all, only pickup routes do.
   const waitingForPickup = joined && !pickedUp && trip !== null && trip.route.kind === 'pickup';
   const ownLocation = useOwnLocation(waitingForPickup);
-  const driverLocation = useDriverLocation(session.token, waitingForPickup, ownLocation.position);
+  const ownHeading = useDeviceHeading(waitingForPickup);
+  const driverLocation = useDriverLocation(session.token, waitingForPickup, ownLocation.position, ownHeading);
   const proximity = useDriverProximity(
     waitingForPickup ? driverLocation.position : null,
     ownLocation.position,
@@ -178,6 +180,7 @@ function PassengerScreen() {
               stale={driverLocation.stale}
               near={proximity.near}
               self={ownLocation.position}
+              selfHeading={ownHeading}
               height="fill"
             />
           </Animated.View>

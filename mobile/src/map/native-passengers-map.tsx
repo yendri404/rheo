@@ -1,13 +1,20 @@
-import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
+import { Camera, GeoJSONSource, Images, Layer, Map, type CameraRef } from '@maplibre/maplibre-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { bearingDegrees } from '../location/heading';
 import { colors, fonts } from '../ui/theme';
-import { DriverPointer, driverPointerHeightForWidth, driverPointerOffset } from './driver-pointer';
 import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
 import { framingFor, framingForMany, safeViewportPadding, type FitPadding, type Framing } from './framing';
 import { MapFrame } from './map-frame';
+import {
+  DRIVER_ICON_SIZE_EXPRESSION,
+  MARKER_IMAGE_IDS,
+  PASSENGER_ICON_SIZE_EXPRESSION,
+  PASSENGER_TEXT_SIZE_EXPRESSION,
+  singlePointGeoJson,
+} from './map-markers';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
@@ -17,10 +24,15 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 const GLIDE_MS = 1_800;
 const FOCUS_ANIMATION_MS = 650;
-const PIN_WIDTH = 42;
-const PIN_HEIGHT = driverPointerHeightForWidth(PIN_WIDTH);
-const PIN_OFFSET = driverPointerOffset(PIN_WIDTH);
 const CARACAS: [number, number] = [-66.9146, 10.5061];
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+const MAP_IMAGES = {
+  [MARKER_IMAGE_IDS.driver]: require('../../assets/driver-marker.png'),
+  [MARKER_IMAGE_IDS.passenger]: require('../../assets/passenger-marker.png'),
+  [MARKER_IMAGE_IDS.passengerDot]: require('../../assets/passenger-dot.png'),
+};
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 type FocusMode = 'all' | 'selected';
 
@@ -38,6 +50,7 @@ function resolveSelectedPassenger(
 
 export function NativePassengersMap({
   driverPosition,
+  driverHeading = null,
   passengers,
   height = DEFAULT_MAP_HEIGHT,
   fullBleed = false,
@@ -51,6 +64,7 @@ export function NativePassengersMap({
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
+  const [movementHeading, setMovementHeading] = useState<number>(0);
   const frameRef = useRef<number | null>(null);
   const animatingUntilRef = useRef(0);
   const followRef = useRef(true);
@@ -128,6 +142,10 @@ export function NativePassengersMap({
     if (!driverPosition) return;
     const target = { lat: driverPosition.lat, lng: driverPosition.lng };
     const from = shownRef.current;
+    if (from) {
+      const movedBearing = bearingDegrees(from, target);
+      if (movedBearing !== null) setMovementHeading(movedBearing);
+    }
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
 
     if (!from || reduceMotion) {
@@ -205,9 +223,16 @@ export function NativePassengersMap({
     );
   }
 
-  function selectPassenger(userId: string) {
-    applyFocus('selected', userId);
-  }
+  const selectPassengerRef = useRef((userId: string) => applyFocus('selected', userId));
+  selectPassengerRef.current = (userId: string) => applyFocus('selected', userId);
+
+  const onPassengerPress = useCallback(
+    (event: { nativeEvent: { features?: ReadonlyArray<{ properties?: Record<string, unknown> | null }> } }) => {
+      const userId = event.nativeEvent.features?.[0]?.properties?.userId;
+      if (typeof userId === 'string') selectPassengerRef.current(userId);
+    },
+    [],
+  );
 
   function selectNearest() {
     applyFocus('selected', null);
@@ -261,15 +286,42 @@ export function NativePassengersMap({
         : null;
   const selectedButtonPrefix = selectedId !== null && selectedId === nearestId ? 'Más cercano' : 'Destino';
 
-  // Render selected and nearest passengers last so their name pills sit above other markers.
-  const orderedPassengers = useMemo(() => {
-    const rank = (userId: string) => {
-      if (userId === selectedId) return 2;
-      if (userId === nearestId) return 1;
-      return 0;
+  const passengersGeoJson = useMemo<GeoJSON.FeatureCollection<GeoJSON.Point>>(() => {
+    const rank = (userId: string) => (userId === selectedId ? 2 : userId === nearestId ? 1 : 0);
+    const ordered = [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
+    return {
+      type: 'FeatureCollection',
+      features: ordered.map((p) => {
+        const isSelected = p.userId === selectedId;
+        const isNearest = p.userId === nearestId;
+        const label = labels[p.userId] ?? p.name;
+        const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
+        const showDistance = (isSelected || isNearest) && dist !== null;
+        const displayText = showDistance ? `${label} · ${dist}` : label;
+        const hasHeading = typeof p.heading === 'number' && Number.isFinite(p.heading);
+        return {
+          type: 'Feature',
+          id: p.userId,
+          geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+          properties: {
+            userId: p.userId,
+            displayText,
+            tier: isSelected ? 'selected' : isNearest ? 'nearest' : 'other',
+            sortKey: rank(p.userId),
+            scale: isSelected ? 1.12 : 1.0,
+            hasHeading,
+            heading: hasHeading ? p.heading : 0,
+          },
+        };
+      }),
     };
-    return [...passengers].sort((a, b) => rank(a.userId) - rank(b.userId));
-  }, [passengers, nearestId, selectedId]);
+  }, [passengers, labels, driverPosition, selectedId, nearestId]);
+
+  const effectiveDriverHeading = driverHeading ?? movementHeading;
+  const driverGeoJson = useMemo(
+    () => singlePointGeoJson(shown, { heading: effectiveDriverHeading }),
+    [shown, effectiveDriverHeading],
+  );
 
   const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
 
@@ -292,6 +344,7 @@ export function NativePassengersMap({
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >
+        <Images images={MAP_IMAGES} />
         <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
         {ready && drivingRoute && (
           <GeoJSONSource id="driving-route" data={routeGeoJson}>
@@ -309,66 +362,86 @@ export function NativePassengersMap({
             />
           </GeoJSONSource>
         )}
-        {orderedPassengers.map((p) => {
-          const isSelected = p.userId === selectedId;
-          const isNearest = p.userId === nearestId;
-          const label = labels[p.userId] ?? p.name;
-          const dist = driverPosition ? formatDistance(distanceMeters(driverPosition, p)) : null;
-          const showDistance = (isSelected || isNearest) && dist !== null;
-          const displayText = showDistance ? `${label} · ${dist}` : label;
-
-          return (
-            <Marker
-              key={p.userId}
-              id={`passenger-${p.userId}`}
-              lngLat={[p.lng, p.lat]}
-              anchor="bottom"
-              onPress={() => selectPassenger(p.userId)}
-            >
-              <Pressable
-                onPress={() => selectPassenger(p.userId)}
-                accessibilityRole="button"
-                accessibilityLabel={showDistance ? `Pasajero ${p.name}, a ${dist}` : `Pasajero ${p.name}`}
-                style={styles.passengerMarker}
-              >
-                <View
-                  style={[
-                    styles.passengerPill,
-                    isSelected ? styles.passengerPillNearest : isNearest ? styles.passengerPillFocused : null,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.passengerName,
-                      isSelected ? styles.passengerNameNearest : isNearest ? styles.passengerNameFocused : null,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {displayText}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.passengerTail,
-                    isSelected ? styles.passengerTailNearest : null,
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.passengerDot,
-                    isSelected ? styles.passengerDotNearest : isNearest ? styles.passengerDotFocused : null,
-                  ]}
-                />
-              </Pressable>
-            </Marker>
-          );
-        })}
-        {shown && (
-          <Marker id="driver" lngLat={[shown.lng, shown.lat]} anchor="bottom" offset={PIN_OFFSET}>
-            <View style={styles.pin} accessibilityLabel="Tu ubicación">
-              <DriverPointer width={PIN_WIDTH} />
-            </View>
-          </Marker>
+        {ready && (
+          <GeoJSONSource
+            id="passengers-source"
+            data={passengersGeoJson}
+            onPress={onPassengerPress}
+            hitbox={{ top: 28, right: 28, bottom: 28, left: 28 }}
+          >
+            <Layer
+              id="passenger-icons"
+              type="symbol"
+              layout={{
+                'icon-image': [
+                  'case',
+                  ['==', ['get', 'hasHeading'], true],
+                  MARKER_IMAGE_IDS.passenger,
+                  MARKER_IMAGE_IDS.passengerDot,
+                ],
+                'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+                'icon-rotate': ['get', 'heading'],
+                'icon-rotation-alignment': 'map',
+                'icon-pitch-alignment': 'map',
+                'icon-anchor': 'center',
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+                'symbol-sort-key': ['get', 'sortKey'],
+              }}
+            />
+            <Layer
+              id="passenger-labels"
+              type="symbol"
+              layout={{
+                'text-field': ['get', 'displayText'],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': PASSENGER_TEXT_SIZE_EXPRESSION as unknown as number,
+                'text-anchor': 'bottom',
+                'text-offset': [0, -1.35],
+                'text-allow-overlap': true,
+                'text-ignore-placement': true,
+                'symbol-sort-key': ['get', 'sortKey'],
+              }}
+              paint={{
+                'text-color': [
+                  'match',
+                  ['get', 'tier'],
+                  'selected',
+                  colors.dark,
+                  colors.white,
+                ],
+                'text-halo-color': [
+                  'match',
+                  ['get', 'tier'],
+                  'selected',
+                  colors.accent,
+                  'nearest',
+                  colors.primary,
+                  colors.dark,
+                ],
+                'text-halo-width': 2.5,
+                'text-halo-blur': 0.4,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+        {ready && (
+          <GeoJSONSource id="driver-source" data={driverGeoJson}>
+            <Layer
+              id="driver-icon"
+              type="symbol"
+              layout={{
+                'icon-image': MARKER_IMAGE_IDS.driver,
+                'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+                'icon-rotate': ['get', 'heading'],
+                'icon-rotation-alignment': 'map',
+                'icon-pitch-alignment': 'map',
+                'icon-anchor': 'center',
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+              }}
+            />
+          </GeoJSONSource>
         )}
       </Map>
       {!hasAnyPosition && (
@@ -441,96 +514,6 @@ export function NativePassengersMap({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  pin: { width: PIN_WIDTH, height: PIN_HEIGHT, alignItems: 'center', justifyContent: 'flex-end' },
-  passengerMarker: { alignItems: 'center', padding: 4 },
-  passengerPill: {
-    backgroundColor: colors.dark,
-    borderWidth: 2,
-    borderColor: colors.white,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.35,
-    shadowRadius: 5,
-    elevation: 6,
-  },
-  passengerPillNearest: {
-    backgroundColor: colors.accent,
-    borderWidth: 2.5,
-    borderColor: colors.dark,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    elevation: 8,
-  },
-  passengerPillFocused: {
-    backgroundColor: colors.primary,
-    borderWidth: 2.5,
-    borderColor: colors.white,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    elevation: 8,
-  },
-  passengerName: {
-    fontFamily: fonts.bold,
-    fontSize: 15,
-    lineHeight: 19,
-    color: colors.white,
-    maxWidth: 185,
-  },
-  passengerNameNearest: {
-    fontSize: 16,
-    lineHeight: 20,
-    color: colors.dark,
-  },
-  passengerNameFocused: {
-    fontSize: 16,
-    lineHeight: 20,
-    color: colors.white,
-  },
-  passengerTail: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 7,
-    borderRightWidth: 7,
-    borderTopWidth: 8,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: colors.white,
-    marginTop: -1,
-    marginBottom: 2,
-  },
-  passengerTailNearest: {
-    borderTopColor: colors.dark,
-  },
-  passengerDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
-    borderWidth: 3,
-    borderColor: colors.white,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 3,
-    elevation: 5,
-  },
-  passengerDotNearest: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.accent,
-    borderColor: colors.dark,
-  },
-  passengerDotFocused: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.primary,
-    borderColor: colors.white,
-  },
   overlay: {
     position: 'absolute',
     top: 0,

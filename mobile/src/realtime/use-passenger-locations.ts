@@ -1,31 +1,41 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { wsUrl } from '../api/api-url';
+import type { LocalDriverPosition } from '../location/driver-position-store';
+import { shouldEmitHeading } from '../location/heading';
 import type { LatLng } from '../map/proximity';
 
-export type PassengerLocationMap = Record<string, LatLng>;
+export type PassengerLocation = LatLng & { heading: number | null };
+export type PassengerLocationMap = Record<string, PassengerLocation>;
 
 const MAX_BACKOFF_MS = 15_000;
 /** Brief delay after sending `auth` so the server finishes authenticating before receiving a position frame. */
 const AUTH_SETTLE_MS = 350;
+/** Minimum interval between heading-only WS updates (backend throttles at 500 ms). */
+const HEADING_SEND_INTERVAL_MS = 750;
+const HEADING_SEND_MIN_DELTA = 10;
 
 /**
  * Live positions of waiting passengers on the driver's active trip from /ws/location, and also
- * relays the driver's own position over the same authenticated socket so web PWAs never depend
- * solely on background HTTP reporting.
+ * relays the driver's own position + compass heading over the same authenticated socket so web
+ * PWAs never depend solely on background HTTP reporting.
  */
 export function usePassengerLocations(
   token: string,
   tripId: string | null,
   enabled: boolean,
   driverPosition: LatLng | null = null,
-  onRemoteDriverPosition?: (position: LatLng | null) => void,
+  onRemoteDriverPosition?: (position: LocalDriverPosition | null) => void,
+  driverHeading: number | null = null,
 ): PassengerLocationMap {
   const [locations, setLocations] = useState<PassengerLocationMap>({});
   const socketRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const driverPositionRef = useRef<LatLng | null>(driverPosition);
   driverPositionRef.current = driverPosition;
+  const driverHeadingRef = useRef<number | null>(driverHeading);
+  driverHeadingRef.current = driverHeading;
+  const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
   const onRemoteDriverPositionRef = useRef(onRemoteDriverPosition);
   onRemoteDriverPositionRef.current = onRemoteDriverPosition;
 
@@ -45,9 +55,10 @@ export function usePassengerLocations(
     let retry: ReturnType<typeof setTimeout> | undefined;
     let authTimer: ReturnType<typeof setTimeout> | undefined;
 
-    function sendDriverPosition(target: WebSocket, pos: LatLng | null) {
+    function sendDriverPosition(target: WebSocket, pos: LatLng | null, heading: number | null) {
       if (!pos || target.readyState !== WebSocket.OPEN) return;
-      target.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng }));
+      lastSentHeadingRef.current = { heading, at: Date.now() };
+      target.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading }));
     }
 
     function connect() {
@@ -61,24 +72,29 @@ export function usePassengerLocations(
         authTimer = setTimeout(() => {
           if (disposed || socketRef.current !== current) return;
           readyRef.current = true;
-          sendDriverPosition(current, driverPositionRef.current);
+          sendDriverPosition(current, driverPositionRef.current, driverHeadingRef.current);
         }, AUTH_SETTLE_MS);
       };
       current.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
         if (message.type === 'driver-position') {
           attempt = 0;
-          const { lat, lng } = message;
+          const { lat, lng, heading } = message;
           if (typeof lat === 'number' && typeof lng === 'number') {
-            onRemoteDriverPositionRef.current?.({ lat, lng });
+            onRemoteDriverPositionRef.current?.({
+              lat,
+              lng,
+              heading: typeof heading === 'number' && Number.isFinite(heading) ? heading : null,
+            });
           }
           return;
         }
         if (message.type !== 'passenger-position' || message.tripId !== tripId) return;
         attempt = 0;
-        const { userId, lat, lng } = message;
+        const { userId, lat, lng, heading } = message;
         if (typeof userId !== 'string' || typeof lat !== 'number' || typeof lng !== 'number') return;
-        setLocations((prev) => ({ ...prev, [userId]: { lat, lng } }));
+        const validHeading = typeof heading === 'number' && Number.isFinite(heading) ? heading : null;
+        setLocations((prev) => ({ ...prev, [userId]: { lat, lng, heading: validHeading } }));
       };
       current.onclose = (event) => {
         if (disposed || socket !== current || event.code === 4401) return;
@@ -118,8 +134,24 @@ export function usePassengerLocations(
   useEffect(() => {
     const socket = socketRef.current;
     if (!enabled || !driverPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng }));
+    const heading = driverHeadingRef.current;
+    lastSentHeadingRef.current = { heading, at: Date.now() };
+    socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng, heading }));
   }, [enabled, driverPosition]);
+
+  // Relay compass/gyro heading changes (throttled) so passengers see where the driver is facing.
+  useEffect(() => {
+    const socket = socketRef.current;
+    const pos = driverPositionRef.current;
+    if (!enabled || !pos || driverHeading === null || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const elapsed = Date.now() - lastSentHeadingRef.current.at;
+    if (elapsed < HEADING_SEND_INTERVAL_MS) return;
+    if (!shouldEmitHeading(lastSentHeadingRef.current.heading, driverHeading, HEADING_SEND_MIN_DELTA)) return;
+    lastSentHeadingRef.current = { heading: driverHeading, at: Date.now() };
+    socket.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading: driverHeading }));
+  }, [enabled, driverHeading]);
 
   return locations;
 }

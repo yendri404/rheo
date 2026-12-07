@@ -11,8 +11,10 @@ export type DriverMapProps = {
   stale: boolean;
   /** The driver is within ~200 m of the passenger: the border turns yellow. */
   near: boolean;
-  /** The passenger's own position, shown as a small dot. Never leaves the device. */
+  /** The passenger's own position, shown as the passenger marker. */
   self: LatLng | null;
+  /** Live compass/gyro heading of the passenger in degrees clockwise from North, or null if unavailable. */
+  selfHeading?: number | null;
   height?: number | 'fill';
 };
 

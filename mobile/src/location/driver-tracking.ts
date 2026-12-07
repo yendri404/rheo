@@ -61,8 +61,9 @@ function serial<T>(step: () => Promise<T>): Promise<T> {
 
 async function sendPosition(coords: Location.LocationObjectCoords): Promise<void> {
   const now = Date.now();
-  const next = { lat: coords.latitude, lng: coords.longitude };
-  publishLocalDriverPosition(next);
+  const report = toPositionReport(coords);
+  const next = { lat: report.lat, lng: report.lng };
+  publishLocalDriverPosition(report);
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };
   const sentDuring = generation;

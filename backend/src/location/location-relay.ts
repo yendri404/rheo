@@ -28,6 +28,7 @@ const passengerPositionMessage = z.object({
   type: z.literal('passenger-position'),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
+  heading: z.number().min(0).max(360).nullish(),
 });
 
 export type PositionReport = z.infer<typeof positionFields>;
@@ -35,7 +36,7 @@ export type PositionReport = z.infer<typeof positionFields>;
 export type ReportOutcome = 'relayed' | 'throttled' | 'no-trip';
 
 type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date };
-type PassengerPosition = { userId: string; lat: number; lng: number; at: Date };
+type PassengerPosition = { userId: string; lat: number; lng: number; heading: number | null; at: Date };
 type Client = { socket: WebSocket; user: User; alive: boolean };
 
 export function canSeeDriver(trip: ActiveTrip | null, user: User): trip is ActiveTrip {
@@ -169,7 +170,7 @@ export class LocationRelay {
     if (parsed.success) await this.report(driver, parsed.data, senderSocket);
   }
 
-  async reportPassenger(passenger: User, position: { lat: number; lng: number }): Promise<ReportOutcome> {
+  async reportPassenger(passenger: User, position: { lat: number; lng: number; heading?: number | null }): Promise<ReportOutcome> {
     const now = new Date();
     const previous = this.#passengerReportedAt.get(passenger.id);
     if (previous !== undefined && now.getTime() - previous < MIN_INTERVAL_MS) return 'throttled';
@@ -185,7 +186,13 @@ export class LocationRelay {
     }
 
     this.#passengerReportedAt.set(passenger.id, now.getTime());
-    const entry: PassengerPosition = { userId: passenger.id, lat: position.lat, lng: position.lng, at: now };
+    const entry: PassengerPosition = {
+      userId: passenger.id,
+      lat: position.lat,
+      lng: position.lng,
+      heading: position.heading ?? null,
+      at: now,
+    };
     for (const trip of waitingTrips) {
       let byPassenger = this.#passengerLast.get(trip.id);
       if (!byPassenger) {
@@ -218,9 +225,11 @@ function send(client: Client, position: DriverPosition): void {
 
 function sendPassengerPosition(client: Client, tripId: string, position: PassengerPosition): void {
   if (client.socket.readyState !== client.socket.OPEN) return;
-  const { userId, lat, lng, at } = position;
+  const { userId, lat, lng, heading, at } = position;
   const ageMs = Math.max(0, Date.now() - at.getTime());
-  client.socket.send(JSON.stringify({ type: 'passenger-position', tripId, userId, lat, lng, at: at.toISOString(), ageMs }));
+  client.socket.send(
+    JSON.stringify({ type: 'passenger-position', tripId, userId, lat, lng, heading, at: at.toISOString(), ageMs }),
+  );
 }
 
 function safeJson(raw: string): unknown {

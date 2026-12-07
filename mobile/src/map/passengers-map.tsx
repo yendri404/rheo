@@ -7,10 +7,18 @@ import { MapFrame } from './map-frame';
 import type { LatLng } from './proximity';
 import type { RouteFetcher } from './use-driving-route';
 
-export type PassengerMarker = { userId: string; name: string; lat: number; lng: number };
+export type PassengerMarker = {
+  userId: string;
+  name: string;
+  lat: number;
+  lng: number;
+  heading?: number | null;
+};
 
 export type PassengersMapProps = {
   driverPosition: LatLng | null;
+  /** Live compass/gyro or GPS heading of the driver in degrees clockwise from North. */
+  driverHeading?: number | null;
   passengers: PassengerMarker[];
   height?: number | 'fill';
   /** Removes border/radius so the map fills the entire screen behind floating controls. */
