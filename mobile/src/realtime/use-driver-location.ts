@@ -137,6 +137,7 @@ export function useDriverLocation(
     const socket = socketRef.current;
     if (!enabled || !ownPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
     clearTimeout(headingTimerRef.current);
+    headingTimerRef.current = undefined;
     const heading = ownHeadingRef.current;
     lastSentHeadingRef.current = { heading, at: Date.now() };
     socket.send(JSON.stringify({ type: 'passenger-position', lat: ownPosition.lat, lng: ownPosition.lng, heading }));
@@ -146,6 +147,7 @@ export function useDriverLocation(
   useEffect(() => {
     if (!enabled || ownHeading === null) {
       clearTimeout(headingTimerRef.current);
+      headingTimerRef.current = undefined;
       return;
     }
     const flush = () => {
@@ -163,6 +165,7 @@ export function useDriverLocation(
     const elapsed = Date.now() - lastSentHeadingRef.current.at;
     if (elapsed >= HEADING_SEND_INTERVAL_MS) {
       clearTimeout(headingTimerRef.current);
+      headingTimerRef.current = undefined;
       flush();
     } else if (!headingTimerRef.current) {
       headingTimerRef.current = setTimeout(() => {

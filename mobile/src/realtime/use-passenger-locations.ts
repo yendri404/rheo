@@ -136,6 +136,7 @@ export function usePassengerLocations(
     const socket = socketRef.current;
     if (!enabled || !driverPosition || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
     clearTimeout(headingTimerRef.current);
+    headingTimerRef.current = undefined;
     const heading = driverHeadingRef.current;
     lastSentHeadingRef.current = { heading, at: Date.now() };
     socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng, heading }));
@@ -145,6 +146,7 @@ export function usePassengerLocations(
   useEffect(() => {
     if (!enabled || driverHeading === null) {
       clearTimeout(headingTimerRef.current);
+      headingTimerRef.current = undefined;
       return;
     }
     const flush = () => {
@@ -162,6 +164,7 @@ export function usePassengerLocations(
     const elapsed = Date.now() - lastSentHeadingRef.current.at;
     if (elapsed >= HEADING_SEND_INTERVAL_MS) {
       clearTimeout(headingTimerRef.current);
+      headingTimerRef.current = undefined;
       flush();
     } else if (!headingTimerRef.current) {
       headingTimerRef.current = setTimeout(() => {

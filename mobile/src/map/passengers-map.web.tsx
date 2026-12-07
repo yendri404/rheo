@@ -213,8 +213,7 @@ export function PassengersMap({
   passengersGeoJsonRef.current = passengersGeoJson;
 
   function syncDriverSource(map: MapLibreMap | null, point: LatLng | null) {
-    const heading = driverHeadingRef.current ?? movementHeadingRef.current;
-    const fc = singlePointGeoJson(point, { heading });
+    const fc = singlePointGeoJson(point, {});
     driverGeoJsonRef.current = fc;
     const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(fc);
@@ -390,7 +389,7 @@ export function PassengersMap({
           layout: {
             'icon-image': MARKER_IMAGE_IDS.driver,
             'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
-            'icon-rotate': ['get', 'heading'],
+            'icon-rotate': driverHeadingRef.current ?? movementHeadingRef.current,
             'icon-rotation-alignment': 'map',
             'icon-pitch-alignment': 'map',
             'icon-anchor': 'center',
@@ -421,7 +420,12 @@ export function PassengersMap({
     const from = shownRef.current;
     if (from) {
       const movedBearing = bearingDegrees(from, target);
-      if (movedBearing !== null) movementHeadingRef.current = movedBearing;
+      if (movedBearing !== null) {
+        movementHeadingRef.current = movedBearing;
+        if (driverHeadingRef.current === null && map.getLayer(DRIVER_LAYER_ID)) {
+          map.setLayoutProperty(DRIVER_LAYER_ID, 'icon-rotate', movedBearing);
+        }
+      }
     }
 
     if (!from) {
@@ -478,11 +482,11 @@ export function PassengersMap({
     frameRef.current = requestAnimationFrame(step);
   }, [driverPosition]);
 
-  // Update driver rotation immediately as the compass/gyro turns (without restarting glide).
+  // Rotate the driver icon directly on the GPU at 60 fps (zero GeoJSON Web Worker round-trip).
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !shownRef.current) return;
-    syncDriverSource(map, shownRef.current);
+    if (!map || !map.getLayer(DRIVER_LAYER_ID)) return;
+    map.setLayoutProperty(DRIVER_LAYER_ID, 'icon-rotate', driverHeading ?? movementHeadingRef.current);
   }, [driverHeading]);
 
   // Once the selected passenger is picked up, clear the manual selection so the route

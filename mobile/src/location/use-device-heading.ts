@@ -1,38 +1,88 @@
 import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
-import { dampHeading, shouldEmitHeading } from './heading';
+import { dampHeading, normalizeHeading, shortestAngleDelta } from './heading';
 
-/** Calm liquid-compass damping (ms) and max turn speed (deg/s) so magnetic glitches can't spin the icon. */
-const DAMPING_TAU_MS = 650;
-const MAX_SLEW_DEG_PER_SEC = 90;
-/** Ignore tiny hand-tremor jitter before feeding the damper. */
-const INPUT_DEADBAND_DEG = 5;
-/** Local UI update cadence (~7 Hz); network sends are throttled separately (1 s driver / 2 s passenger). */
-const MIN_EMIT_INTERVAL_MS = 140;
-const MIN_EMIT_DELTA_DEG = 6;
+/** Smooth liquid-compass time constant (ms) driven at 60 fps by requestAnimationFrame. */
+const DAMPING_TAU_MS = 380;
+/** Caps max angular speed so sudden magnetometer glitches can't whip the icon around. */
+const MAX_SLEW_DEG_PER_SEC = 140;
+/** Stop the animation loop once within this tolerance of the filtered target (0% idle CPU). */
+const SETTLE_EPSILON_DEG = 0.2;
+const RAW_WINDOW_SIZE = 5;
+
+function circularMean(samples: number[]): number {
+  let sinSum = 0;
+  let cosSum = 0;
+  for (const deg of samples) {
+    const rad = (deg * Math.PI) / 180;
+    sinSum += Math.sin(rad);
+    cosSum += Math.cos(rad);
+  }
+  return normalizeHeading((Math.atan2(sinSum, cosSum) * 180) / Math.PI);
+}
 
 /**
  * Live tilt-compensated compass heading in degrees clockwise from North (`[0, 360)`), or `null`
- * when unavailable. Uses `expo-location`'s OS compass (`watchHeadingAsync`) with fluid damping.
+ * when unavailable. Averages raw OS compass jitter and glides at 60 fps via `requestAnimationFrame`.
  * The web build uses `use-device-heading.web.ts`.
  */
 export function useDeviceHeading(enabled: boolean): number | null {
   const [heading, setHeading] = useState<number | null>(null);
-  const smoothedRef = useRef<number | null>(null);
-  const lastSampleAtRef = useRef<number>(0);
-  const emittedRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
+  const rawWindowRef = useRef<number[]>([]);
+  const targetRef = useRef<number | null>(null);
+  const displayRef = useRef<number | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const lastFrameAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (!enabled) {
-      smoothedRef.current = null;
-      lastSampleAtRef.current = 0;
-      emittedRef.current = { heading: null, at: 0 };
+      rawWindowRef.current = [];
+      targetRef.current = null;
+      displayRef.current = null;
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
       setHeading(null);
       return;
     }
 
     let subscription: Location.LocationSubscription | null = null;
     let cancelled = false;
+
+    const tick = () => {
+      if (cancelled) return;
+      const target = targetRef.current;
+      const current = displayRef.current;
+      if (target === null || current === null) {
+        frameRef.current = null;
+        return;
+      }
+
+      const now = Date.now();
+      const dt = lastFrameAtRef.current > 0 ? Math.min(64, Math.max(4, now - lastFrameAtRef.current)) : 16;
+      lastFrameAtRef.current = now;
+
+      const delta = shortestAngleDelta(current, target);
+      if (Math.abs(delta) <= SETTLE_EPSILON_DEG) {
+        displayRef.current = target;
+        setHeading(target);
+        frameRef.current = null;
+        return;
+      }
+
+      const next = dampHeading(current, target, dt, DAMPING_TAU_MS, MAX_SLEW_DEG_PER_SEC);
+      displayRef.current = next;
+      setHeading(next);
+      frameRef.current = requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (frameRef.current === null && !cancelled) {
+        lastFrameAtRef.current = Date.now();
+        frameRef.current = requestAnimationFrame(tick);
+      }
+    };
 
     (async () => {
       const { status } = await Location.getForegroundPermissionsAsync();
@@ -44,24 +94,20 @@ export function useDeviceHeading(enabled: boolean): number | null {
       subscription = await Location.watchHeadingAsync((sample) => {
         const raw = sample.trueHeading >= 0 ? sample.trueHeading : sample.magHeading >= 0 ? sample.magHeading : null;
         if (raw === null || !Number.isFinite(raw)) return;
-        const now = Date.now();
-        const dt = lastSampleAtRef.current > 0 ? now - lastSampleAtRef.current : DAMPING_TAU_MS;
-        lastSampleAtRef.current = now;
-        if (smoothedRef.current !== null && !shouldEmitHeading(smoothedRef.current, raw, INPUT_DEADBAND_DEG)) {
+        const normalized = normalizeHeading(raw);
+        const win = rawWindowRef.current;
+        win.push(normalized);
+        if (win.length > RAW_WINDOW_SIZE) win.shift();
+        const averaged = circularMean(win);
+        targetRef.current = averaged;
+
+        if (displayRef.current === null) {
+          displayRef.current = averaged;
+          setHeading(averaged);
           return;
         }
-        const next = dampHeading(smoothedRef.current, raw, dt, DAMPING_TAU_MS, MAX_SLEW_DEG_PER_SEC);
-        smoothedRef.current = next;
-
-        const sinceEmit = now - emittedRef.current.at;
-        if (
-          emittedRef.current.heading === null ||
-          (sinceEmit >= MIN_EMIT_INTERVAL_MS &&
-            shouldEmitHeading(emittedRef.current.heading, next, MIN_EMIT_DELTA_DEG))
-        ) {
-          const rounded = Math.round(next) % 360;
-          emittedRef.current = { heading: rounded, at: now };
-          setHeading(rounded);
+        if (Math.abs(shortestAngleDelta(displayRef.current, averaged)) > SETTLE_EPSILON_DEG) {
+          ensureLoop();
         }
       });
       if (cancelled) subscription.remove();
@@ -71,6 +117,10 @@ export function useDeviceHeading(enabled: boolean): number | null {
 
     return () => {
       cancelled = true;
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
       subscription?.remove();
     };
   }, [enabled]);
