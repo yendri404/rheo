@@ -298,14 +298,14 @@ export function PassengersMap({
           type: 'line',
           source: ROUTE_SOURCE_ID,
           layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': colors.dark, 'line-width': 9, 'line-opacity': 0.85 },
+          paint: { 'line-color': colors.primary, 'line-width': 8, 'line-opacity': 0.5 },
         });
         map.addLayer({
           id: ROUTE_LINE_LAYER_ID,
           type: 'line',
           source: ROUTE_SOURCE_ID,
           layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': colors.primary, 'line-width': 5.5, 'line-opacity': 0.95 },
+          paint: { 'line-color': colors.primaryLight, 'line-width': 5.5, 'line-opacity': 0.85 },
         });
       }
 

@@ -1,6 +1,7 @@
 // Palette and type taken from Main UI.svg.
 export const colors = {
   primary: '#2D8665',
+  primaryLight: '#4DB38E',
   dark: '#22393A',
   background: '#EAF0F1',
   disabled: '#A7BCBE',

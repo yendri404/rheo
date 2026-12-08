@@ -362,19 +362,21 @@ export function NativePassengersMap({
       >
         <Images images={MAP_IMAGES} />
         <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
-        {ready && drivingRoute && (
+        {ready && (
           <GeoJSONSource id="driving-route" data={routeGeoJson}>
             <Layer
               id="driving-route-casing"
               type="line"
+              beforeId="driving-route-line"
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-              paint={{ 'line-color': colors.dark, 'line-width': 9, 'line-opacity': 0.85 }}
+              paint={{ 'line-color': colors.primary, 'line-width': 8, 'line-opacity': 0.5 }}
             />
             <Layer
               id="driving-route-line"
               type="line"
+              beforeId="passenger-icons"
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-              paint={{ 'line-color': colors.primary, 'line-width': 5.5, 'line-opacity': 0.95 }}
+              paint={{ 'line-color': colors.primaryLight, 'line-width': 5.5, 'line-opacity': 0.85 }}
             />
           </GeoJSONSource>
         )}
