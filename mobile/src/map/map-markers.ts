@@ -25,14 +25,14 @@ export const PASSENGER_LOGICAL_WIDTH = 39;
 export const PASSENGER_LOGICAL_HEIGHT = 76;
 
 /**
- * Zoom stops where markers scale down for long routes (zoomed out) and cap at 1.0x at street level
- * (`zoom >= 15`) so icons never overwhelm long routes or grow oversized when zoomed in.
+ * Zoom stops where markers scale down for long routes (zoomed out) and cap at 1.22x at street level
+ * (`zoom >= 15`) so GPS markers stay clearly readable while driving without overwhelming long routes.
  */
 export const MARKER_ZOOM_STOPS: ReadonlyArray<readonly [zoom: number, scale: number]> = [
-  [10, 0.72],
-  [12, 0.82],
-  [14, 0.93],
-  [15, 1.0],
+  [10, 0.86],
+  [12, 0.98],
+  [14, 1.12],
+  [15, 1.22],
 ];
 
 /** Pure equivalent of the MapLibre `interpolate` zoom curve for unit testing. */
@@ -58,13 +58,13 @@ export const DRIVER_ICON_SIZE_EXPRESSION = [
   ['linear'],
   ['zoom'],
   10,
-  0.72,
+  0.86,
   12,
-  0.82,
+  0.98,
   14,
-  0.93,
+  1.12,
   15,
-  1.0,
+  1.22,
 ] as const;
 
 /** MapLibre `icon-size` expression for passenger markers, supporting optional per-feature `scale`. */
@@ -73,13 +73,13 @@ export const PASSENGER_ICON_SIZE_EXPRESSION = [
   ['linear'],
   ['zoom'],
   10,
-  ['*', 0.72, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 0.86, ['coalesce', ['get', 'scale'], 1]],
   12,
-  ['*', 0.82, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 0.98, ['coalesce', ['get', 'scale'], 1]],
   14,
-  ['*', 0.93, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 1.12, ['coalesce', ['get', 'scale'], 1]],
   15,
-  ['*', 1.0, ['coalesce', ['get', 'scale'], 1]],
+  ['*', 1.22, ['coalesce', ['get', 'scale'], 1]],
 ] as const;
 
 /** MapLibre `text-size` expression for passenger name labels on the driver's map. */

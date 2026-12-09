@@ -8,20 +8,18 @@ export type CompassButtonProps = {
   facingHeading: number | null;
   /** Current map camera bearing (degrees clockwise from North). */
   mapBearing: number;
-  /** Whether the map is currently rotated to match the route/driving direction. */
+  /** Whether the map is currently locked to rotate with the route/driving direction. */
   alignedToRoute: boolean;
   onPress: () => void;
 };
 
 /**
- * Compact circular compass placed beside the "Más cercano" button.
- * - Shows which direction the driver is facing (needle rotates with heading in North-up mode;
- *   in route-aligned mode, the North needle rotates by `-mapBearing` like standard navigation apps).
- * - Tapping toggles rotating the map to match the direction of the active route vs. North-up.
+ * Compact circular compass pinned to the right side of the map controls.
+ * - Inactive (white): North-up map; needle shows which direction you are facing.
+ * - Active (solid primary green + white border + accent needle): Map rotation is locked to
+ *   follow the route/driving direction; needle shows true North relative to the rotated map.
  */
 export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPress }: CompassButtonProps) {
-  // In route-aligned mode, show where North is relative to the rotated map (`-mapBearing`).
-  // In North-up mode, point the needle toward where the driver is facing (`facingHeading`).
   const needleAngle = alignedToRoute
     ? normalizeHeading(-mapBearing)
     : facingHeading !== null && Number.isFinite(facingHeading)
@@ -40,31 +38,35 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
         pressed && styles.pressed,
       ]}
     >
-      <Svg width={34} height={34} viewBox="0 0 36 36">
+      <Svg width={36} height={36} viewBox="0 0 36 36">
         <Circle
           cx={18}
           cy={18}
           r={15.5}
-          fill={alignedToRoute ? colors.background : colors.white}
-          stroke={alignedToRoute ? colors.primary : 'rgba(34, 57, 58, 0.18)'}
+          fill={alignedToRoute ? colors.primary : colors.white}
+          stroke={alignedToRoute ? 'rgba(255, 255, 255, 0.45)' : 'rgba(34, 57, 58, 0.18)'}
           strokeWidth={1.5}
         />
         <SvgText
           x={18}
-          y={8.2}
-          fontSize={6.5}
+          y={8.4}
+          fontSize={7}
           fontWeight="bold"
-          fill={alignedToRoute ? colors.primary : colors.dark}
+          fill={alignedToRoute ? colors.white : colors.dark}
           textAnchor="middle"
         >
           N
         </SvgText>
         <G transform={`rotate(${needleAngle.toFixed(1)}, 18, 18)`}>
           {/* Forward / North tip */}
-          <Polygon points="18,9.5 21.5,18 18,16.5 14.5,18" fill={alignedToRoute ? colors.danger : colors.primary} />
+          <Polygon points="18,9 22,18 18,16.2 14,18" fill={alignedToRoute ? colors.accent : colors.primary} />
           {/* Rear / South tail */}
-          <Polygon points="18,26.5 21.5,18 18,19.5 14.5,18" fill={colors.dark} opacity={0.45} />
-          <Circle cx={18} cy={18} r={2} fill={colors.dark} />
+          <Polygon
+            points="18,27 22,18 18,19.8 14,18"
+            fill={alignedToRoute ? colors.white : colors.dark}
+            opacity={alignedToRoute ? 0.85 : 0.45}
+          />
+          <Circle cx={18} cy={18} r={2.2} fill={alignedToRoute ? colors.white : colors.dark} />
         </G>
       </Svg>
     </Pressable>
@@ -73,9 +75,9 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
 
 const styles = StyleSheet.create({
   button: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.white,
     borderWidth: 2,
     borderColor: colors.dark,
@@ -89,8 +91,9 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   buttonActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.background,
+    backgroundColor: colors.primary,
+    borderColor: colors.white,
+    borderWidth: 2.5,
   },
   pressed: { opacity: 0.85 },
 });

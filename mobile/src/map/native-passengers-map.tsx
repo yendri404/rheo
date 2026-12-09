@@ -388,7 +388,7 @@ export function NativePassengersMap({
   const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
   effectiveDriverHeadingRef.current = effectiveDriverHeading;
   useEffect(() => {
-    if (!ready || !alignToRouteRef.current || !followRef.current) return;
+    if (!ready || !alignToRouteRef.current) return;
     if (Date.now() < animatingUntilRef.current) return;
     const anchor = shownRef.current ?? driverPosition;
     if (!anchor) return;
@@ -404,7 +404,7 @@ export function NativePassengersMap({
     [shown, effectiveDriverHeading],
   );
 
-  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following) || driverPosition !== null);
+  const hasMapControls = true;
   const compassFacingHeading = driverHeading ?? effectiveDriverHeading;
   const compassMapBearing = alignToRoute ? effectiveDriverHeading : 0;
 
@@ -424,6 +424,7 @@ export function NativePassengersMap({
           right: 12,
         }}
         dragPan
+        touchRotate={false}
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >
@@ -596,6 +597,28 @@ export function NativePassengersMap({
                       : `${selectedButtonPrefix}: ${selectedLabel}`}
                   </Text>
                 </Pressable>
+                <View style={styles.compassSlot}>
+                  <CompassButton
+                    facingHeading={compassFacingHeading}
+                    mapBearing={compassMapBearing}
+                    alignedToRoute={alignToRoute}
+                    onPress={toggleRouteAlignment}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.nearestRow} pointerEvents="box-none">
+              {hasAnyPosition && !following && (
+                <Pressable
+                  onPress={focusAll}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.recenterText}>Centrar mapa</Text>
+                </Pressable>
+              )}
+              <View style={styles.compassSlot}>
                 <CompassButton
                   facingHeading={compassFacingHeading}
                   mapBearing={compassMapBearing}
@@ -604,28 +627,6 @@ export function NativePassengersMap({
                 />
               </View>
             </View>
-          ) : (
-            (hasAnyPosition && !following) || driverPosition !== null ? (
-              <View style={styles.nearestRow} pointerEvents="box-none">
-                {hasAnyPosition && !following && (
-                  <Pressable
-                    onPress={focusAll}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.recenterText}>Centrar mapa</Text>
-                  </Pressable>
-                )}
-                {driverPosition !== null && (
-                  <CompassButton
-                    facingHeading={compassFacingHeading}
-                    mapBearing={compassMapBearing}
-                    alignedToRoute={alignToRoute}
-                    onPress={toggleRouteAlignment}
-                  />
-                )}
-              </View>
-            ) : null
           )}
           {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
         </View>
@@ -680,8 +681,13 @@ const styles = StyleSheet.create({
   nearestRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     width: '100%',
+  },
+  compassSlot: {
+    marginLeft: 'auto',
+    flexShrink: 0,
   },
   nearestBtn: {
     backgroundColor: colors.accent,

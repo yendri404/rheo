@@ -357,6 +357,7 @@ export function PassengersMap({
       attributionControl: { compact: true },
     });
     map.touchPitch.disable();
+    map.touchZoomRotate.disableRotation();
     map.on('style.load', () => {
       for (const layer of map.getStyle().layers ?? []) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
@@ -568,12 +569,13 @@ export function PassengersMap({
     setTargetDriverHeading(resolveDriverHeading(point));
   }, [driverHeading, drivingRoute]);
 
-  // Apply smoothed driver rotation immediately to the GPU symbol layer (and camera bearing when route-aligned).
+  // Apply smoothed driver rotation immediately to the GPU symbol layer, and lock camera bearing
+  // to rotation changes whenever route-alignment is active (even if the user pans/zooms).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !shownRef.current) return;
     syncDriverSource(map, shownRef.current, smoothDriverHeading);
-    if (alignToRouteRef.current && followRef.current && performance.now() >= animatingUntilRef.current) {
+    if (alignToRouteRef.current && performance.now() >= animatingUntilRef.current) {
       map.setBearing(smoothDriverHeading);
     }
   }, [smoothDriverHeading]);
@@ -650,7 +652,7 @@ export function PassengersMap({
           : null
         : { label: 'Ver todos', onPress: focusAll }
       : null;
-  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following) || driverPosition !== null);
+  const hasMapControls = true;
   const compassFacingHeading = driverHeading ?? smoothDriverHeading;
   const compassMapBearing = alignToRoute ? smoothDriverHeading : 0;
 
@@ -714,6 +716,28 @@ export function PassengersMap({
                       : `${selectedButtonPrefix}: ${selectedLabel}`}
                   </Text>
                 </Pressable>
+                <View style={styles.compassSlot}>
+                  <CompassButton
+                    facingHeading={compassFacingHeading}
+                    mapBearing={compassMapBearing}
+                    alignedToRoute={alignToRoute}
+                    onPress={toggleRouteAlignment}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.nearestRow} pointerEvents="box-none">
+              {hasAnyPosition && !following && (
+                <Pressable
+                  onPress={focusAll}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.recenterText}>Centrar mapa</Text>
+                </Pressable>
+              )}
+              <View style={styles.compassSlot}>
                 <CompassButton
                   facingHeading={compassFacingHeading}
                   mapBearing={compassMapBearing}
@@ -722,28 +746,6 @@ export function PassengersMap({
                 />
               </View>
             </View>
-          ) : (
-            (hasAnyPosition && !following) || driverPosition !== null ? (
-              <View style={styles.nearestRow} pointerEvents="box-none">
-                {hasAnyPosition && !following && (
-                  <Pressable
-                    onPress={focusAll}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.recenterText}>Centrar mapa</Text>
-                  </Pressable>
-                )}
-                {driverPosition !== null && (
-                  <CompassButton
-                    facingHeading={compassFacingHeading}
-                    mapBearing={compassMapBearing}
-                    alignedToRoute={alignToRoute}
-                    onPress={toggleRouteAlignment}
-                  />
-                )}
-              </View>
-            ) : null
           )}
           {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
         </View>
@@ -795,8 +797,13 @@ const styles = StyleSheet.create({
   nearestRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     width: '100%',
+  },
+  compassSlot: {
+    marginLeft: 'auto',
+    flexShrink: 0,
   },
   nearestBtn: {
     backgroundColor: colors.accent,
