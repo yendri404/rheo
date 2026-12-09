@@ -226,6 +226,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerRoutingRoutes(app, {
     authenticate: userFromToken,
     routesService: deps.routesService ?? new DrivingRouteService({ enabled: false, store: new InMemoryRouteCacheStore() }),
+    tripService,
   });
 
   if (deps.adminPassword) {

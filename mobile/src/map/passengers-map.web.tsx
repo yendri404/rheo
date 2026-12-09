@@ -106,6 +106,7 @@ export function PassengersMap({
   bottomAction,
   fetchRoute,
   onRoutePoseChange,
+  onTargetPassengerChange,
 }: PassengersMapProps) {
   const insets = useSafeAreaInsets();
   const containerRef = useRef<ComponentRef<typeof View>>(null);
@@ -183,6 +184,16 @@ export function PassengersMap({
   );
   const onRoutePoseChangeRef = useRef(onRoutePoseChange);
   onRoutePoseChangeRef.current = onRoutePoseChange;
+  const onTargetPassengerChangeRef = useRef(onTargetPassengerChange);
+  onTargetPassengerChangeRef.current = onTargetPassengerChange;
+
+  useEffect(() => {
+    onTargetPassengerChangeRef.current?.(selectedId);
+  }, [selectedId]);
+
+  useEffect(() => () => {
+    onTargetPassengerChangeRef.current?.(null);
+  }, []);
 
   useEffect(() => {
     onRoutePoseChangeRef.current?.({

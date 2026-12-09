@@ -32,6 +32,7 @@ export function usePassengerLocations(
   driverPosition: LatLng | null = null,
   onRemoteDriverPosition?: (position: LocalDriverPosition | null) => void,
   driverHeading: number | null = null,
+  targetPassengerId: string | null = null,
 ): PassengerLocationMap {
   const [locations, setLocations] = useState<PassengerLocationMap>({});
   const socketRef = useRef<WebSocket | null>(null);
@@ -40,6 +41,8 @@ export function usePassengerLocations(
   driverPositionRef.current = driverPosition;
   const driverHeadingRef = useRef<number | null>(driverHeading);
   driverHeadingRef.current = driverHeading;
+  const targetPassengerIdRef = useRef<string | null>(targetPassengerId);
+  targetPassengerIdRef.current = targetPassengerId;
   const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
   const lastSentPositionAtRef = useRef<number>(0);
   const headingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -71,6 +74,11 @@ export function usePassengerLocations(
       target.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading }));
     }
 
+    function sendDriverTarget(target: WebSocket, userId: string | null) {
+      if (target.readyState !== WebSocket.OPEN) return;
+      target.send(JSON.stringify({ type: 'driver-target', userId }));
+    }
+
     function connect() {
       const current = new WebSocket(wsUrl('/ws/location'));
       socket = current;
@@ -85,6 +93,7 @@ export function usePassengerLocations(
           readyRef.current = true;
           setDriverWsConnected(true);
           sendDriverPosition(current, driverPositionRef.current, driverHeadingRef.current);
+          sendDriverTarget(current, targetPassengerIdRef.current);
         }, AUTH_SETTLE_MS);
       };
       current.onmessage = (event) => {
@@ -204,6 +213,12 @@ export function usePassengerLocations(
       }, HEADING_SEND_INTERVAL_MS - elapsed);
     }
   }, [enabled, driverHeading]);
+
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!enabled || !socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'driver-target', userId: targetPassengerId }));
+  }, [enabled, targetPassengerId]);
 
   useEffect(() => () => clearTimeout(headingTimerRef.current), []);
 

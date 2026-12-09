@@ -119,7 +119,7 @@ export function authenticatedApi(token: string) {
     tripReportPdf: (tripId: string) => download(`/trips/${tripId}/report`, token),
     /** Driver only. Fails with 409 NO_ACTIVE_TRIP once the trip is over. */
     reportLocation: (position: PositionReport) => request<void>('/location', { method: 'POST', token, body: position }),
-    /** Driver only. Returns a cached OSRM/Valhalla driving route, or `route: null` if unavailable. */
+    /** Drivers and waiting pickup passengers. Returns a cached OSRM/Valhalla driving route, or `route: null` if unavailable. */
     drivingRoute: (origin: { lat: number; lng: number }, destination: { lat: number; lng: number }) =>
       request<DrivingRouteResponse>('/routing/driving', { method: 'POST', token, body: { origin, destination } }),
   };

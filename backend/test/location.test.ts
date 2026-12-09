@@ -381,4 +381,39 @@ describe('passenger location relay', () => {
     expect(driverWs.messages).toEqual([]);
     for (const ws of [driverWs, anaWs]) ws.socket.terminate();
   });
+
+  it('notifies only the targeted passenger with next-pickup and replays on reconnect', async () => {
+    const { login, post, connect } = await setup();
+    const driver = await login('driver@test.dev');
+    const ana = await login('ana@test.dev');
+    const beto = await login('beto@test.dev');
+    const anaId = JSON.parse(Buffer.from(ana.split('.')[1]!, 'base64url').toString()).sub as string;
+    const betoId = JSON.parse(Buffer.from(beto.split('.')[1]!, 'base64url').toString()).sub as string;
+    await post('/trips', driver);
+    await post('/trips/current/passengers', ana);
+    await post('/trips/current/passengers', beto);
+
+    const driverWs = await connect(driver);
+    const anaWs = await connect(ana);
+    const betoWs = await connect(beto);
+
+    send(driverWs.socket, { type: 'driver-target', userId: anaId });
+    await settle();
+
+    expect(anaWs.messages).toEqual([{ type: 'next-pickup', isNext: true }]);
+    expect(betoWs.messages).toEqual([{ type: 'next-pickup', isNext: false }]);
+
+    // Switching target notifies both passengers without leaking any userId.
+    send(driverWs.socket, { type: 'driver-target', userId: betoId });
+    await settle();
+
+    expect(anaWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: false });
+    expect(betoWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: true });
+
+    // Reconnecting targeted passenger immediately learns they are next.
+    const lateBetoWs = await connect(beto);
+    expect(lateBetoWs.messages).toEqual([{ type: 'next-pickup', isNext: true }]);
+
+    for (const ws of [driverWs, anaWs, betoWs, lateBetoWs]) ws.socket.terminate();
+  });
 });

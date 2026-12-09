@@ -27,6 +27,7 @@ export function useDriverLocation(
   ownHeading: number | null = null,
 ) {
   const [position, setPosition] = useState<DriverPosition | null>(null);
+  const [isNext, setIsNext] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const socketRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
@@ -40,6 +41,7 @@ export function useDriverLocation(
   useEffect(() => {
     if (!enabled) {
       setPosition(null);
+      setIsNext(false);
       socketRef.current = null;
       readyRef.current = false;
       return;
@@ -75,6 +77,12 @@ export function useDriverLocation(
       };
       current.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
+        if (message.type === 'next-pickup') {
+          attempt = 0;
+          lastActivity = Date.now();
+          setIsNext(Boolean(message.isNext));
+          return;
+        }
         if (message.type !== 'driver-position') return;
         attempt = 0;
         lastActivity = Date.now();
@@ -192,5 +200,5 @@ export function useDriverLocation(
   }, [enabled]);
 
   const stale = position !== null && isStale(position.measuredAt, now);
-  return { position, stale };
+  return { position, stale, isNext };
 }

@@ -205,6 +205,29 @@ describe('POST /routing/driving', () => {
     expect(body.route.durationSeconds).toBe(120);
     expect(body.cached).toBe(false);
 
+    // Waiting passenger on an active pickup trip is allowed (reuses the same route cache).
+    const companyId = ana.companies[0]!.id;
+    await tripService.start(driver, companyId);
+    await tripService.join(ana, companyId);
+    const passengerOk = await app.inject({
+      method: 'POST',
+      url: '/routing/driving',
+      headers: { authorization: `Bearer ${passengerToken}` },
+      payload,
+    });
+    expect(passengerOk.statusCode).toBe(200);
+    expect(passengerOk.json().cached).toBe(true);
+
+    // Once confirmed (already picked up), the passenger can no longer request routes.
+    await tripService.confirmStop(driver, companyId, ana.id);
+    const confirmedForbidden = await app.inject({
+      method: 'POST',
+      url: '/routing/driving',
+      headers: { authorization: `Bearer ${passengerToken}` },
+      payload,
+    });
+    expect(confirmedForbidden.statusCode).toBe(403);
+
     await app.close();
   });
 });

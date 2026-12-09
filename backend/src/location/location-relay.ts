@@ -24,6 +24,10 @@ const positionFields = z.object({
   heading: z.number().min(0).max(360).nullish(),
 });
 const positionMessage = positionFields.extend({ type: z.literal('position') });
+const driverTargetMessage = z.object({
+  type: z.literal('driver-target'),
+  userId: z.string().nullable(),
+});
 const passengerPositionMessage = z.object({
   type: z.literal('passenger-position'),
   lat: z.number().min(-90).max(90),
@@ -61,6 +65,8 @@ export class LocationRelay {
   readonly #tripService: TripService;
   /** Latest driver position per running trip. */
   readonly #last = new Map<string, DriverPosition>();
+  /** Active target passenger id per running trip (who the driver is heading to next). */
+  readonly #target = new Map<string, string | null>();
   /** Latest passenger positions per running trip, keyed by tripId -> userId. */
   readonly #passengerLast = new Map<string, Map<string, PassengerPosition>>();
   /** Time of the latest accepted report per driver, for throttling. */
@@ -82,7 +88,7 @@ export class LocationRelay {
     socket.on('close', () => this.#clients.delete(client));
     if (user.role === 'driver') {
       socket.on('message', (raw) => {
-        this.#onPosition(user, raw.toString(), socket).catch(() => {});
+        this.#onDriverMessage(user, raw.toString(), socket).catch(() => {});
       });
       // Replay the latest positions of waiting passengers (and any existing driver position from another session).
       for (const trip of await this.#tripService.activeTrips()) {
@@ -104,8 +110,13 @@ export class LocationRelay {
     });
     // Late joiners see the driver right away instead of waiting for the next update.
     for (const trip of await this.#tripService.activeTrips()) {
+      if (!canSeeDriver(trip, user)) continue;
       const last = this.#last.get(trip.id);
-      if (last && canSeeDriver(trip, user)) send(client, last);
+      if (last) send(client, last);
+      const targetUserId = this.#target.get(trip.id);
+      if (targetUserId !== undefined) {
+        sendNextPickup(client, targetUserId === user.id && isWaitingPassenger(trip, user));
+      }
     }
   }
 
@@ -165,9 +176,40 @@ export class LocationRelay {
     return 'relayed';
   }
 
-  async #onPosition(driver: User, raw: string, senderSocket?: WebSocket): Promise<void> {
-    const parsed = positionMessage.safeParse(safeJson(raw));
-    if (parsed.success) await this.report(driver, parsed.data, senderSocket);
+  async #onDriverMessage(driver: User, raw: string, senderSocket?: WebSocket): Promise<void> {
+    const json = safeJson(raw);
+    const pos = positionMessage.safeParse(json);
+    if (pos.success) {
+      await this.report(driver, pos.data, senderSocket);
+      return;
+    }
+    const target = driverTargetMessage.safeParse(json);
+    if (target.success) {
+      await this.reportTarget(driver, target.data.userId);
+    }
+  }
+
+  async reportTarget(driver: User, targetUserId: string | null): Promise<void> {
+    const active = await this.#tripService.activeTrips();
+    for (const tripId of this.#target.keys()) {
+      if (!active.some((trip) => trip.id === tripId)) this.#target.delete(tripId);
+    }
+    const own = active.filter((trip) => drives(trip, driver));
+    for (const trip of own) {
+      const validTarget =
+        targetUserId !== null &&
+        trip.passengers.some((p) => p.userId === targetUserId && p.confirmedAt === null)
+          ? targetUserId
+          : null;
+      const previous = this.#target.get(trip.id);
+      if (previous === validTarget) continue;
+      this.#target.set(trip.id, validTarget);
+      for (const client of this.#clients) {
+        if (canSeeDriver(trip, client.user)) {
+          sendNextPickup(client, validTarget === client.user.id);
+        }
+      }
+    }
   }
 
   async reportPassenger(passenger: User, position: { lat: number; lng: number; heading?: number | null }): Promise<ReportOutcome> {
@@ -230,6 +272,11 @@ function sendPassengerPosition(client: Client, tripId: string, position: Passeng
   client.socket.send(
     JSON.stringify({ type: 'passenger-position', tripId, userId, lat, lng, heading, at: at.toISOString(), ageMs }),
   );
+}
+
+function sendNextPickup(client: Client, isNext: boolean): void {
+  if (client.socket.readyState !== client.socket.OPEN) return;
+  client.socket.send(JSON.stringify({ type: 'next-pickup', isNext }));
 }
 
 function safeJson(raw: string): unknown {

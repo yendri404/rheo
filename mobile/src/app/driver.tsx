@@ -94,6 +94,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
     position: null,
     heading: null,
   });
+  const [targetPassengerId, setTargetPassengerId] = useState<string | null>(null);
   // Prefer local device GPS; fall back to remote driver-position (e.g. simulate-pickup while browser GPS is blocked).
   const driverPosition = localDriverPosition ?? remoteDriverPosition;
   const fallbackDriverHeading = deviceHeading ?? driverPosition?.heading ?? null;
@@ -108,6 +109,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
     relayedDriverPosition,
     setRemoteDriverPosition,
     driverHeading,
+    targetPassengerId,
   );
   const autoConfirmInFlightRef = useRef<Set<string>>(new Set());
   const setStateRef = useRef(setState);
@@ -409,6 +411,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
           driverPosition={driverPosition}
           driverHeading={fallbackDriverHeading}
           onRoutePoseChange={setRoutePose}
+          onTargetPassengerChange={setTargetPassengerId}
           passengers={waitingMarkers}
           height="fill"
           fullBleed

@@ -31,6 +31,8 @@ export type PassengersMapProps = {
   fetchRoute?: RouteFetcher;
   /** Called when the driver's road-snapped position or road-aligned heading changes (nulls when off-route). */
   onRoutePoseChange?: (pose: { position: LatLng | null; heading: number | null }) => void;
+  /** Called when the active target passenger (tapped or nearest) changes, so the backend can notify them. */
+  onTargetPassengerChange?: (userId: string | null) => void;
 };
 
 function loadNativeMap(): ComponentType<PassengersMapProps> | null {

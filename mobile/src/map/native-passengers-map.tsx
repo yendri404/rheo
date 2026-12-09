@@ -65,6 +65,7 @@ export function NativePassengersMap({
   bottomAction,
   fetchRoute,
   onRoutePoseChange,
+  onTargetPassengerChange,
 }: PassengersMapProps) {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
@@ -115,6 +116,17 @@ export function NativePassengersMap({
     () => resolveSelectedPassenger(driverPosition, passengers, selectedUserId),
     [driverPosition, passengers, selectedUserId],
   );
+  const targetPassengerId = selectedPassenger?.userId ?? null;
+  const onTargetPassengerChangeRef = useRef(onTargetPassengerChange);
+  onTargetPassengerChangeRef.current = onTargetPassengerChange;
+
+  useEffect(() => {
+    onTargetPassengerChangeRef.current?.(targetPassengerId);
+  }, [targetPassengerId]);
+
+  useEffect(() => () => {
+    onTargetPassengerChangeRef.current?.(null);
+  }, []);
   const routeTarget = useMemo(
     () =>
       selectedPassenger
