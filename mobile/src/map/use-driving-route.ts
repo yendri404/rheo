@@ -6,7 +6,7 @@ import type { LatLng } from './proximity';
 export type RouteFetcher = (origin: LatLng, destination: LatLng) => Promise<DrivingRouteResponse>;
 
 /** Short retry backoff on transient network/upstream errors so recovery is quick without spamming. */
-const ERROR_BACKOFF_MS = 10_000;
+const ERROR_BACKOFF_MS = 4_000;
 const DISABLED_BACKOFF_MS = 10 * 60_000;
 
 /**

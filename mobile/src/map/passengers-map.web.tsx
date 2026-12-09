@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
 import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
+import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany, safeViewportPadding, type FitPadding } from './framing';
@@ -61,6 +62,7 @@ function cameraFor(
   focusMode: FocusMode,
   selectedUserId: string | null,
   padding: FitPadding,
+  bearing = 0,
 ) {
   let framing = null;
   if (focusMode === 'selected') {
@@ -75,7 +77,7 @@ function cameraFor(
   }
   if (!framing) return null;
   if ('center' in framing) {
-    return { center: { lng: framing.center[0], lat: framing.center[1] }, zoom: framing.zoom, padding };
+    return { center: { lng: framing.center[0], lat: framing.center[1] }, zoom: framing.zoom, bearing, padding };
   }
   const [west, south, east, north] = framing.bounds;
   const bounded =
@@ -88,7 +90,7 @@ function cameraFor(
     ) ?? { center: { lng: (west + east) / 2, lat: (south + north) / 2 }, zoom: CLOSE_UP_ZOOM };
   // `cameraForBounds` already offsets `center` and `zoom` for `padding`; reset map padding to 0
   // so it is never double-applied after a close-up `center` stop.
-  return { ...bounded, padding: ZERO_PADDING };
+  return { ...bounded, bearing, padding: ZERO_PADDING };
 }
 
 const prefersReducedMotion = () =>
@@ -127,6 +129,8 @@ export function PassengersMap({
   const [focusMode, setFocusMode] = useState<FocusMode>('all');
   const selectedUserIdRef = useRef<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const alignToRouteRef = useRef(false);
+  const [alignToRoute, setAlignToRoute] = useState(false);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const [topOverlayHeight, setTopOverlayHeight] = useState(0);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
@@ -263,6 +267,10 @@ export function PassengersMap({
     map.easeTo({ ...cam, duration: ms });
   }
 
+  function currentCameraBearing(point: LatLng | null): number {
+    return alignToRouteRef.current ? resolveDriverHeading(point) : 0;
+  }
+
   function applyFocus(mode: FocusMode, nextSelectedUserId: string | null) {
     selectedUserIdRef.current = nextSelectedUserId;
     setSelectedUserId(nextSelectedUserId);
@@ -272,15 +280,48 @@ export function PassengersMap({
     setFollowing(true);
     const map = mapRef.current;
     if (!map) return;
+    const anchor = shownRef.current ?? driverPosition;
     const cam = cameraFor(
       map,
-      shownRef.current ?? driverPosition,
+      anchor,
       passengersRef.current,
       mode,
       nextSelectedUserId,
       paddingByModeRef.current[mode],
+      currentCameraBearing(anchor),
     );
     easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+  }
+
+  function toggleRouteAlignment() {
+    const next = !alignToRouteRef.current;
+    alignToRouteRef.current = next;
+    setAlignToRoute(next);
+    followRef.current = true;
+    setFollowing(true);
+    const map = mapRef.current;
+    if (!map) return;
+    const anchor = shownRef.current ?? driverPosition;
+    const nextBearing = next ? resolveDriverHeading(anchor) : 0;
+    const cam = cameraFor(
+      map,
+      anchor,
+      passengersRef.current,
+      focusModeRef.current,
+      selectedUserIdRef.current,
+      paddingByModeRef.current[focusModeRef.current],
+      nextBearing,
+    );
+    if (cam) {
+      easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+    } else {
+      const ms = prefersReducedMotion() ? 0 : FOCUS_ANIMATION_MS;
+      if (ms <= 0) map.setBearing(nextBearing);
+      else {
+        animatingUntilRef.current = performance.now() + ms;
+        map.easeTo({ bearing: nextBearing, duration: ms });
+      }
+    }
   }
 
   function selectPassenger(userId: string) {
@@ -468,6 +509,7 @@ export function PassengersMap({
         focusModeRef.current,
         selectedUserIdRef.current,
         paddingByModeRef.current[focusModeRef.current],
+        currentCameraBearing(target),
       );
       if (cam) map.jumpTo(cam);
       return;
@@ -488,6 +530,7 @@ export function PassengersMap({
           focusModeRef.current,
           selectedUserIdRef.current,
           paddingByModeRef.current[focusModeRef.current],
+          currentCameraBearing(target),
         );
         if (cam) map.jumpTo(cam);
       }
@@ -509,6 +552,7 @@ export function PassengersMap({
           focusModeRef.current,
           selectedUserIdRef.current,
           paddingByModeRef.current[focusModeRef.current],
+          alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0,
         );
         if (cam) map.jumpTo(cam);
       }
@@ -524,11 +568,14 @@ export function PassengersMap({
     setTargetDriverHeading(resolveDriverHeading(point));
   }, [driverHeading, drivingRoute]);
 
-  // Apply smoothed driver rotation immediately to the GPU symbol layer.
+  // Apply smoothed driver rotation immediately to the GPU symbol layer (and camera bearing when route-aligned).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !shownRef.current) return;
     syncDriverSource(map, shownRef.current, smoothDriverHeading);
+    if (alignToRouteRef.current && followRef.current && performance.now() >= animatingUntilRef.current) {
+      map.setBearing(smoothDriverHeading);
+    }
   }, [smoothDriverHeading]);
 
   // Once the selected passenger is picked up, clear the manual selection so the route
@@ -539,13 +586,15 @@ export function PassengersMap({
       setSelectedUserId(null);
       const map = mapRef.current;
       if (map && followRef.current) {
+        const anchor = shownRef.current ?? driverPosition;
         const cam = cameraFor(
           map,
-          shownRef.current ?? driverPosition,
+          anchor,
           passengers,
           focusModeRef.current,
           null,
           paddingByModeRef.current[focusModeRef.current],
+          currentCameraBearing(anchor),
         );
         easeToCamera(map, cam, FOCUS_ANIMATION_MS);
       }
@@ -576,6 +625,7 @@ export function PassengersMap({
       focusModeRef.current,
       selectedUserIdRef.current,
       paddingByModeRef.current[focusModeRef.current],
+      currentCameraBearing(shownRef.current),
     );
     easeToCamera(map, cam, 500);
   }, [passengers]);
@@ -600,7 +650,9 @@ export function PassengersMap({
           : null
         : { label: 'Ver todos', onPress: focusAll }
       : null;
-  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
+  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following) || driverPosition !== null);
+  const compassFacingHeading = driverHeading ?? smoothDriverHeading;
+  const compassMapBearing = alignToRoute ? smoothDriverHeading : 0;
 
   return (
     <MapFrame near={false} height={height} fullBleed={fullBleed}>
@@ -650,29 +702,48 @@ export function PassengersMap({
                   <Text style={styles.recenterText}>{toggleAction.label}</Text>
                 </Pressable>
               )}
-              <Pressable
-                onPress={focusSelected}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-              >
-                <Text style={styles.nearestText} numberOfLines={1}>
-                  {selectedRouteSummary
-                    ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
-                    : `${selectedButtonPrefix}: ${selectedLabel}`}
-                </Text>
-              </Pressable>
+              <View style={styles.nearestRow} pointerEvents="box-none">
+                <Pressable
+                  onPress={focusSelected}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.nearestText} numberOfLines={1}>
+                    {selectedRouteSummary
+                      ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
+                      : `${selectedButtonPrefix}: ${selectedLabel}`}
+                  </Text>
+                </Pressable>
+                <CompassButton
+                  facingHeading={compassFacingHeading}
+                  mapBearing={compassMapBearing}
+                  alignedToRoute={alignToRoute}
+                  onPress={toggleRouteAlignment}
+                />
+              </View>
             </View>
           ) : (
-            hasAnyPosition &&
-            !following && (
-              <Pressable
-                onPress={focusAll}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-              >
-                <Text style={styles.recenterText}>Centrar mapa</Text>
-              </Pressable>
-            )
+            (hasAnyPosition && !following) || driverPosition !== null ? (
+              <View style={styles.nearestRow} pointerEvents="box-none">
+                {hasAnyPosition && !following && (
+                  <Pressable
+                    onPress={focusAll}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                  >
+                    <Text style={styles.recenterText}>Centrar mapa</Text>
+                  </Pressable>
+                )}
+                {driverPosition !== null && (
+                  <CompassButton
+                    facingHeading={compassFacingHeading}
+                    mapBearing={compassMapBearing}
+                    alignedToRoute={alignToRoute}
+                    onPress={toggleRouteAlignment}
+                  />
+                )}
+              </View>
+            ) : null
           )}
           {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
         </View>
@@ -721,13 +792,19 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.25)',
   },
+  nearestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
   nearestBtn: {
     backgroundColor: colors.accent,
     borderWidth: 2,
     borderColor: colors.dark,
     borderRadius: 999,
     minHeight: 46,
-    maxWidth: '100%',
+    flexShrink: 1,
     paddingVertical: 11,
     paddingHorizontal: 18,
     justifyContent: 'center',

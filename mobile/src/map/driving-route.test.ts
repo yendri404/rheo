@@ -38,18 +38,18 @@ describe('shouldRefreshRoute', () => {
   it('refreshes when the driver goes off-route after the cooldown', () => {
     // ~110 m off the polyline
     const offRoute = { lat: 10.5071, lng: -66.9146 };
-    assert.equal(shouldRefreshRoute(SNAPSHOT, offRoute, DEST, 15_000), false); // within 15 s cooldown
-    assert.equal(shouldRefreshRoute(SNAPSHOT, offRoute, DEST, 26_000), true);
+    assert.equal(shouldRefreshRoute(SNAPSHOT, offRoute, DEST, 13_000), false); // within 5 s cooldown
+    assert.equal(shouldRefreshRoute(SNAPSHOT, offRoute, DEST, 16_000), true);
   });
 
-  it('refreshes periodically after moving >=150 m and >=45 s', () => {
+  it('refreshes periodically after moving >=100 m and >=20 s', () => {
     // On-route point ~350 m further along
     const alongRoute = { lat: 10.509, lng: -66.9113 };
-    assert.equal(shouldRefreshRoute(SNAPSHOT, alongRoute, DEST, 40_000), false); // only 30 s elapsed
-    assert.equal(shouldRefreshRoute(SNAPSHOT, alongRoute, DEST, 56_000), true);
+    assert.equal(shouldRefreshRoute(SNAPSHOT, alongRoute, DEST, 25_000), false); // only 15 s elapsed
+    assert.equal(shouldRefreshRoute(SNAPSHOT, alongRoute, DEST, 31_000), true);
   });
 
-  it('refreshes when the target passenger moves >=50 m', () => {
+  it('refreshes when the target passenger moves >=30 m', () => {
     assert.equal(shouldRefreshRoute(SNAPSHOT, ORIGIN, { ...DEST, lat: DEST.lat + 0.001 }, 12_000), true);
   });
 });

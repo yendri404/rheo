@@ -12,7 +12,9 @@ import type { DrivingRoute, RouteCacheStore } from './route-cache.ts';
 const DEFAULT_OSRM_BASE_URL = 'https://router.project-osrm.org';
 const DEFAULT_VALHALLA_URL = 'https://valhalla1.openstreetmap.de/route';
 const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-const REQUEST_TIMEOUT_MS = 8_000;
+const REQUEST_TIMEOUT_MS = 4_500;
+/** If OSRM hasn't answered within this window, launch Valhalla in parallel and take the fastest reply. */
+const HEDGE_DELAY_MS = 1_500;
 const MAX_L1_ENTRIES = 500;
 const USER_AGENT = 'Rheo/1.0 (https://rheo.app)';
 
@@ -113,29 +115,75 @@ export class DrivingRouteService {
   }
 
   async #fetchWithFallback(key: string, origin: LatLng, destination: LatLng): Promise<RouteLookupResult> {
-    const osrm = await this.#fetchOsrm(origin, destination);
-    if (osrm) {
-      await this.#cache(key, osrm);
-      return { route: osrm, cached: false, provider: 'osrm' };
+    if (!this.#valhallaUrl) {
+      const osrm = await this.#fetchOsrm(origin, destination);
+      if (osrm) {
+        await this.#cache(key, osrm);
+        return { route: osrm, cached: false, provider: 'osrm' };
+      }
+      return { route: null, cached: false, reason: 'unavailable' };
     }
 
-    if (this.#valhallaUrl) {
-      const valhalla = await this.#fetchValhalla(origin, destination);
-      if (valhalla) {
-        await this.#cache(key, valhalla);
-        return { route: valhalla, cached: false, provider: 'valhalla' };
-      }
+    const osrmController = new AbortController();
+    const valhallaController = new AbortController();
+
+    const winner = await new Promise<{ route: DrivingRoute; provider: 'osrm' | 'valhalla' } | null>((resolve) => {
+      let settled = false;
+      let valhallaStarted = false;
+      let osrmDone = false;
+      let valhallaDone = false;
+
+      const finish = (result: { route: DrivingRoute; provider: 'osrm' | 'valhalla' } | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hedgeTimer);
+        if (result?.provider === 'osrm') valhallaController.abort();
+        else if (result?.provider === 'valhalla') osrmController.abort();
+        resolve(result);
+      };
+
+      const startValhalla = () => {
+        if (valhallaStarted || settled) return;
+        valhallaStarted = true;
+        this.#fetchValhalla(origin, destination, valhallaController).then((route) => {
+          valhallaDone = true;
+          if (route) finish({ route, provider: 'valhalla' });
+          else if (osrmDone) finish(null);
+        });
+      };
+
+      const hedgeTimer = setTimeout(startValhalla, HEDGE_DELAY_MS);
+      hedgeTimer.unref?.();
+
+      this.#fetchOsrm(origin, destination, osrmController).then((route) => {
+        osrmDone = true;
+        if (route) {
+          finish({ route, provider: 'osrm' });
+          return;
+        }
+        clearTimeout(hedgeTimer);
+        if (!valhallaStarted) startValhalla();
+        else if (valhallaDone) finish(null);
+      });
+    });
+
+    if (winner) {
+      await this.#cache(key, winner.route);
+      return { route: winner.route, cached: false, provider: winner.provider };
     }
 
     return { route: null, cached: false, reason: 'unavailable' };
   }
 
-  async #fetchOsrm(origin: LatLng, destination: LatLng): Promise<DrivingRoute | null> {
+  async #fetchOsrm(
+    origin: LatLng,
+    destination: LatLng,
+    controller = new AbortController(),
+  ): Promise<DrivingRoute | null> {
     const url =
       `${this.#osrmBaseUrl}/route/v1/driving/` +
       `${origin.lng},${origin.lat};${destination.lng},${destination.lat}` +
       '?overview=full&geometries=geojson&steps=false';
-    const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const response = await this.#fetchFn(url, {
@@ -164,8 +212,11 @@ export class DrivingRouteService {
     }
   }
 
-  async #fetchValhalla(origin: LatLng, destination: LatLng): Promise<DrivingRoute | null> {
-    const controller = new AbortController();
+  async #fetchValhalla(
+    origin: LatLng,
+    destination: LatLng,
+    controller = new AbortController(),
+  ): Promise<DrivingRoute | null> {
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const response = await this.#fetchFn(this.#valhallaUrl!, {

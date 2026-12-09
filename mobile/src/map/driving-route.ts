@@ -13,13 +13,13 @@ export type LastRouteSnapshot = {
 };
 
 /** Re-fetch if the target passenger moves more than this from the cached route's destination. */
-const DESTINATION_SHIFT_METERS = 50;
+const DESTINATION_SHIFT_METERS = 30;
 /** Re-fetch if the driver strays this far from the active polyline (off-route reroute). */
-const OFF_ROUTE_METERS = 75;
-const OFF_ROUTE_MIN_INTERVAL_MS = 15_000;
-/** Periodic refresh along the route so remaining distance/ETA stays current without burning quota. */
-const PERIODIC_MOVE_METERS = 150;
-const PERIODIC_MIN_INTERVAL_MS = 45_000;
+const OFF_ROUTE_METERS = 40;
+const OFF_ROUTE_MIN_INTERVAL_MS = 5_000;
+/** Periodic refresh along the route so remaining distance/ETA stays current without spamming upstream. */
+const PERIODIC_MOVE_METERS = 100;
+const PERIODIC_MIN_INTERVAL_MS = 20_000;
 
 /** Minimum distance from a point to any vertex of a `[lng, lat]` polyline. */
 export function distanceToPolylineMeters(point: LatLng, coordinates: ReadonlyArray<[number, number]>): number {

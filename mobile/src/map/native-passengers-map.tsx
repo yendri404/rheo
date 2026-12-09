@@ -5,6 +5,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
 import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
+import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import { framingFor, framingForMany, safeViewportPadding, type FitPadding, type Framing } from './framing';
@@ -80,6 +81,9 @@ export function NativePassengersMap({
   const [focusMode, setFocusMode] = useState<FocusMode>('all');
   const selectedUserIdRef = useRef<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const alignToRouteRef = useRef(false);
+  const [alignToRoute, setAlignToRoute] = useState(false);
+  const effectiveDriverHeadingRef = useRef(0);
   const passengersRef = useRef(passengers);
   passengersRef.current = passengers;
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
@@ -155,10 +159,11 @@ export function NativePassengersMap({
       animatingUntilRef.current = Date.now() + duration;
     }
     const padding = paddingByModeRef.current[mode];
+    const bearing = alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0;
     if ('bounds' in framing) {
-      camera.fitBounds(framing.bounds, { padding, duration, easing });
+      camera.fitBounds(framing.bounds, { padding, duration, easing, bearing });
     } else {
-      camera.easeTo({ center: framing.center, zoom: framing.zoom, padding, duration, easing });
+      camera.easeTo({ center: framing.center, zoom: framing.zoom, bearing, padding, duration, easing });
     }
   }
 
@@ -270,6 +275,27 @@ export function NativePassengersMap({
     applyFocus('all', selectedUserIdRef.current);
   }
 
+  function toggleRouteAlignment() {
+    const next = !alignToRouteRef.current;
+    alignToRouteRef.current = next;
+    setAlignToRoute(next);
+    followRef.current = true;
+    setFollowing(true);
+    const duration = reduceMotion ? 0 : FOCUS_ANIMATION_MS;
+    const anchor = shownRef.current ?? driverPosition;
+    const framing = framingForMode(anchor, passengersRef.current, focusModeRef.current, selectedUserIdRef.current);
+    if (framing) {
+      moveCamera(framing, duration, 'ease');
+    } else if (anchor) {
+      cameraRef.current?.easeTo({
+        center: [anchor.lng, anchor.lat],
+        bearing: next ? effectiveDriverHeadingRef.current : 0,
+        duration,
+        easing: 'ease',
+      });
+    }
+  }
+
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
   const nearestId = nearest?.passenger.userId ?? null;
   const selectedId = selectedPassenger?.userId ?? null;
@@ -360,12 +386,27 @@ export function NativePassengersMap({
 
   const rawDriverHeading = shownRoadHeading ?? driverHeading ?? movementHeading;
   const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
+  effectiveDriverHeadingRef.current = effectiveDriverHeading;
+  useEffect(() => {
+    if (!ready || !alignToRouteRef.current || !followRef.current) return;
+    if (Date.now() < animatingUntilRef.current) return;
+    const anchor = shownRef.current ?? driverPosition;
+    if (!anchor) return;
+    cameraRef.current?.easeTo({
+      center: [anchor.lng, anchor.lat],
+      bearing: effectiveDriverHeading,
+      duration: 150,
+      easing: 'linear',
+    });
+  }, [effectiveDriverHeading, ready]);
   const driverGeoJson = useMemo(
     () => singlePointGeoJson(shown, { heading: effectiveDriverHeading }),
     [shown, effectiveDriverHeading],
   );
 
-  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following));
+  const hasMapControls = Boolean((selectedPassenger && selectedLabel) || (hasAnyPosition && !following) || driverPosition !== null);
+  const compassFacingHeading = driverHeading ?? effectiveDriverHeading;
+  const compassMapBearing = alignToRoute ? effectiveDriverHeading : 0;
 
   return (
     <MapFrame near={false} height={height} fullBleed={fullBleed}>
@@ -543,29 +584,48 @@ export function NativePassengersMap({
                   <Text style={styles.recenterText}>{toggleAction.label}</Text>
                 </Pressable>
               )}
-              <Pressable
-                onPress={focusSelected}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
-              >
-                <Text style={styles.nearestText} numberOfLines={1}>
-                  {selectedRouteSummary
-                    ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
-                    : `${selectedButtonPrefix}: ${selectedLabel}`}
-                </Text>
-              </Pressable>
+              <View style={styles.nearestRow} pointerEvents="box-none">
+                <Pressable
+                  onPress={focusSelected}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.nearestBtn, pressed && styles.btnPressed]}
+                >
+                  <Text style={styles.nearestText} numberOfLines={1}>
+                    {selectedRouteSummary
+                      ? `${selectedButtonPrefix}: ${selectedLabel} · ${selectedRouteSummary}`
+                      : `${selectedButtonPrefix}: ${selectedLabel}`}
+                  </Text>
+                </Pressable>
+                <CompassButton
+                  facingHeading={compassFacingHeading}
+                  mapBearing={compassMapBearing}
+                  alignedToRoute={alignToRoute}
+                  onPress={toggleRouteAlignment}
+                />
+              </View>
             </View>
           ) : (
-            hasAnyPosition &&
-            !following && (
-              <Pressable
-                onPress={focusAll}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
-              >
-                <Text style={styles.recenterText}>Centrar mapa</Text>
-              </Pressable>
-            )
+            (hasAnyPosition && !following) || driverPosition !== null ? (
+              <View style={styles.nearestRow} pointerEvents="box-none">
+                {hasAnyPosition && !following && (
+                  <Pressable
+                    onPress={focusAll}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.recenter, pressed && styles.btnPressed]}
+                  >
+                    <Text style={styles.recenterText}>Centrar mapa</Text>
+                  </Pressable>
+                )}
+                {driverPosition !== null && (
+                  <CompassButton
+                    facingHeading={compassFacingHeading}
+                    mapBearing={compassMapBearing}
+                    alignedToRoute={alignToRoute}
+                    onPress={toggleRouteAlignment}
+                  />
+                )}
+              </View>
+            ) : null
           )}
           {bottomAction && <View style={styles.bottomAction}>{bottomAction}</View>}
         </View>
@@ -617,13 +677,19 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 6,
   },
+  nearestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
   nearestBtn: {
     backgroundColor: colors.accent,
     borderWidth: 2,
     borderColor: colors.dark,
     borderRadius: 999,
     minHeight: 46,
-    maxWidth: '100%',
+    flexShrink: 1,
     paddingVertical: 11,
     paddingHorizontal: 18,
     justifyContent: 'center',
