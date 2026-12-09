@@ -220,7 +220,7 @@ locationWs.addEventListener('message', (event) => {
 // Brief pause so replayed passenger locations arrive before the first routing check.
 await sleep(500);
 
-function sendDriverPosition(pos: LatLng, heading: number) {
+function sendDriverPosition(pos: LatLng, heading: number, targetUserId: string | null = null) {
   if (locationWs.readyState !== WebSocket.OPEN) return;
   locationWs.send(
     JSON.stringify({
@@ -228,6 +228,7 @@ function sendDriverPosition(pos: LatLng, heading: number) {
       lat: Number(pos.lat.toFixed(6)),
       lng: Number(pos.lng.toFixed(6)),
       heading,
+      targetUserId,
     }),
   );
 }
@@ -306,7 +307,7 @@ while (true) {
       console.log('Waiting for signed-up passengers to share their GPS location…');
       idleLogged = true;
     }
-    sendDriverPosition(driverPos, heading);
+    sendDriverPosition(driverPos, heading, null);
     await sleep(intervalMs);
     continue;
   }
@@ -331,7 +332,7 @@ while (true) {
   segIndex = next.segIndex;
   segOffset = next.segOffset;
 
-  sendDriverPosition(driverPos, heading);
+  sendDriverPosition(driverPos, heading, activeTargetId);
 
   const remaining = distanceMeters(driverPos, closest.pos);
   console.log(
@@ -340,7 +341,7 @@ while (true) {
 
   if (next.arrived || remaining <= ARRIVAL_METERS) {
     driverPos = { ...closest.pos };
-    sendDriverPosition(driverPos, heading);
+    sendDriverPosition(driverPos, heading, activeTargetId);
     console.log(`Arrived at ${closest.name}! Waiting ${dwellMs} ms…`);
     await sleep(dwellMs);
 

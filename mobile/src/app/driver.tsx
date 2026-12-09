@@ -1,6 +1,6 @@
 import { Redirect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
@@ -86,28 +86,46 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   // Only pickup routes share GPS; passengers of dropoff routes have no map.
   const isPickupTrip = state?.activeTrip?.route.kind === 'pickup';
-  const tracking = useDriverTracking(isPickupTrip);
-  const deviceHeading = useDeviceHeading(isPickupTrip);
-  const localDriverPosition = useLocalDriverPosition();
   const [remoteDriverPosition, setRemoteDriverPosition] = useState<LocalDriverPosition | null>(null);
+  const remoteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Remote driver feed (e.g. simulate-pickup / simulate-driver) takes priority over device GPS while active,
+  // and expires automatically after 15 s of silence so real device GPS resumes cleanly when the script stops.
+  const handleRemoteDriverPosition = useCallback((pos: LocalDriverPosition | null) => {
+    clearTimeout(remoteTimerRef.current);
+    remoteTimerRef.current = undefined;
+    setRemoteDriverPosition(pos);
+    if (pos) {
+      remoteTimerRef.current = setTimeout(() => {
+        setRemoteDriverPosition(null);
+      }, 15_000);
+    }
+  }, []);
+  useEffect(() => () => clearTimeout(remoteTimerRef.current), []);
+  const isRemoteActive = remoteDriverPosition !== null;
+  const tracking = useDriverTracking(isPickupTrip && !isRemoteActive);
+  const deviceHeading = useDeviceHeading(isPickupTrip && !isRemoteActive);
+  const localDriverPosition = useLocalDriverPosition();
   const [routePose, setRoutePose] = useState<{ position: { lat: number; lng: number } | null; heading: number | null }>({
     position: null,
     heading: null,
   });
   const [targetPassengerId, setTargetPassengerId] = useState<string | null>(null);
-  // Prefer local device GPS; fall back to remote driver-position (e.g. simulate-pickup while browser GPS is blocked).
-  const driverPosition = localDriverPosition ?? remoteDriverPosition;
-  const fallbackDriverHeading = deviceHeading ?? driverPosition?.heading ?? null;
+  // Prefer remote driver-position (e.g. simulate-pickup) over local device GPS so test scripts never conflict
+  // with browser GPS or trigger "enable location" alerts; fall back to local device GPS normally.
+  const driverPosition = remoteDriverPosition ?? localDriverPosition;
+  const fallbackDriverHeading = isRemoteActive
+    ? (remoteDriverPosition.heading ?? null)
+    : (deviceHeading ?? driverPosition?.heading ?? null);
   // Prefer the active road direction from the route polyline; fall back to compass/GPS heading when off-route.
   const driverHeading = routePose.heading ?? fallbackDriverHeading;
-  // Relay the road-snapped position to passengers when on-route (only while local GPS is active; auto-pickup stays on raw GPS).
-  const relayedDriverPosition = localDriverPosition ? (routePose.position ?? localDriverPosition) : null;
+  // Relay the road-snapped position to passengers when on-route (only while local GPS is active and no remote feed is driving).
+  const relayedDriverPosition = !isRemoteActive && localDriverPosition ? (routePose.position ?? localDriverPosition) : null;
   const passengerLocations = usePassengerLocations(
     session.token,
     state?.activeTrip?.id ?? null,
     isPickupTrip,
     relayedDriverPosition,
-    setRemoteDriverPosition,
+    handleRemoteDriverPosition,
     driverHeading,
     targetPassengerId,
   );
@@ -432,7 +450,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
                   {error}
                 </Text>
               )}
-              {(tracking.mode === 'denied' || tracking.issue !== null) && (
+              {!isRemoteActive && (tracking.mode === 'denied' || tracking.issue !== null) && (
                 <View style={styles.mapLocationAlert} accessibilityRole="alert">
                   <Text style={styles.mapLocationAlertText}>
                     {tracking.hint ?? 'Activa la ubicación para ver el mapa y confirmar paradas automáticamente.'}
@@ -448,7 +466,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
                   )}
                 </View>
               )}
-              {tracking.mode === 'foreground' && tracking.issue === null && (
+              {!isRemoteActive && tracking.mode === 'foreground' && tracking.issue === null && (
                 <Text style={styles.mapNoticeCard}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
               )}
             </>
