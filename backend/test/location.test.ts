@@ -414,6 +414,12 @@ describe('passenger location relay', () => {
     const lateBetoWs = await connect(beto);
     expect(lateBetoWs.messages).toEqual([{ type: 'next-pickup', isNext: true }]);
 
+    // Piggybacked targetUserId on a position frame also updates next-pickup (resilient to missed initial frames).
+    send(driverWs.socket, { type: 'position', lat: 10.5, lng: -66.9, heading: 90, targetUserId: anaId });
+    await settle();
+    expect(anaWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: true });
+    expect(betoWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: false });
+
     for (const ws of [driverWs, anaWs, betoWs, lateBetoWs]) ws.socket.terminate();
   });
 });

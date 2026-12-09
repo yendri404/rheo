@@ -71,7 +71,15 @@ export function usePassengerLocations(
       const now = Date.now();
       lastSentHeadingRef.current = { heading, at: now };
       lastSentPositionAtRef.current = now;
-      target.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading }));
+      target.send(
+        JSON.stringify({
+          type: 'position',
+          lat: pos.lat,
+          lng: pos.lng,
+          heading,
+          targetUserId: targetPassengerIdRef.current,
+        }),
+      );
     }
 
     function sendDriverTarget(target: WebSocket, userId: string | null) {
@@ -177,7 +185,15 @@ export function usePassengerLocations(
     const now = Date.now();
     lastSentHeadingRef.current = { heading, at: now };
     lastSentPositionAtRef.current = now;
-    socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng, heading }));
+    socket.send(
+      JSON.stringify({
+        type: 'position',
+        lat: driverPosition.lat,
+        lng: driverPosition.lng,
+        heading,
+        targetUserId: targetPassengerIdRef.current,
+      }),
+    );
   }, [enabled, driverPosition]);
 
   // Relay compass turns at most every 1 s (with a trailing flush so the final heading is never dropped).
@@ -198,7 +214,15 @@ export function usePassengerLocations(
       const now = Date.now();
       lastSentHeadingRef.current = { heading: latestHeading, at: now };
       lastSentPositionAtRef.current = now;
-      socket.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading: latestHeading }));
+      socket.send(
+        JSON.stringify({
+          type: 'position',
+          lat: pos.lat,
+          lng: pos.lng,
+          heading: latestHeading,
+          targetUserId: targetPassengerIdRef.current,
+        }),
+      );
     };
 
     const elapsed = Date.now() - lastSentHeadingRef.current.at;

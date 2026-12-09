@@ -195,7 +195,7 @@ function PassengerScreen() {
             </Animated.Text>
           </View>
           {isNextPickup && (
-            <Animated.View entering={motion.textEnter} style={styles.nextBanner} accessibilityRole="text">
+            <Animated.View entering={motion.textEnter} style={styles.nextBanner}>
               <Text style={styles.nextBannerText} numberOfLines={1}>
                 {etaLabel ? `Eres el próximo · Llega en ~${etaLabel}` : 'Eres el próximo'}
               </Text>

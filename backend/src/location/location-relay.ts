@@ -23,7 +23,10 @@ const positionFields = z.object({
   lng: z.number().min(-180).max(180),
   heading: z.number().min(0).max(360).nullish(),
 });
-const positionMessage = positionFields.extend({ type: z.literal('position') });
+const positionMessage = positionFields.extend({
+  type: z.literal('position'),
+  targetUserId: z.string().nullable().optional(),
+});
 const driverTargetMessage = z.object({
   type: z.literal('driver-target'),
   userId: z.string().nullable(),
@@ -181,6 +184,9 @@ export class LocationRelay {
     const pos = positionMessage.safeParse(json);
     if (pos.success) {
       await this.report(driver, pos.data, senderSocket);
+      if (pos.data.targetUserId !== undefined) {
+        await this.reportTarget(driver, pos.data.targetUserId);
+      }
       return;
     }
     const target = driverTargetMessage.safeParse(json);
