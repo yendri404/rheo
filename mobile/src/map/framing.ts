@@ -4,8 +4,13 @@ import { distanceMeters, type LatLng } from './proximity.ts';
 export const DRIVER_ZOOM = 15;
 /** Street level: used instead of fitting bounds when driver and passenger are almost together. */
 export const CLOSE_UP_ZOOM = 17;
+/** Close turn-by-turn navigation zoom when the compass is locked to the route. */
+export const NAV_ZOOM = 17.5;
 /** Below this distance, fitting bounds would zoom in absurdly far, so we center at CLOSE_UP_ZOOM. */
 const CLOSE_UP_METERS = 120;
+/** Vertical clearance above the bottom controls where the driver pointer sits in navigation mode. */
+const NAV_POINTER_BOTTOM_CLEARANCE = 68;
+const NAV_MIN_OPEN_BAND = 80;
 
 type LngLat = [lng: number, lat: number];
 export type Framing = { center: LngLat; zoom: number } | { bounds: [west: number, south: number, east: number, north: number] };
@@ -61,6 +66,26 @@ export function safeViewportPadding(params: {
   }
 
   return { top, bottom, left: horizontal, right: horizontal };
+}
+
+/**
+ * Computes MapLibre viewport padding for compass-locked navigation mode: anchors the driver
+ * pointer in the lower third (just above the bottom action bar) so the route stretches straight
+ * ahead up the screen.
+ */
+export function navigationPadding(params: { mapHeight: number; bottomOverlayHeight: number }): FitPadding {
+  const { mapHeight, bottomOverlayHeight } = params;
+  if (mapHeight <= 0) {
+    return { top: 260, bottom: Math.round(bottomOverlayHeight), left: 0, right: 0 };
+  }
+  const bottom = Math.max(0, Math.min(Math.round(bottomOverlayHeight), Math.max(0, Math.floor(mapHeight - NAV_MIN_OPEN_BAND))));
+  // MapLibre places `center` at Y = (mapHeight + top - bottom) / 2.
+  // Solve for `top` so the driver sits `NAV_POINTER_BOTTOM_CLEARANCE` px above the bottom controls.
+  const targetY = mapHeight - bottom - NAV_POINTER_BOTTOM_CLEARANCE;
+  const maxTop = Math.max(0, Math.floor(mapHeight - bottom - NAV_MIN_OPEN_BAND));
+  const rawTop = Math.round(2 * targetY - mapHeight + bottom);
+  const top = Math.max(0, Math.min(maxTop, rawTop));
+  return { top, bottom, left: 0, right: 0 };
 }
 
 /**

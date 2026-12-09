@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor, framingForMany, safeViewportPadding } from './framing.ts';
+import { CLOSE_UP_ZOOM, DRIVER_ZOOM, framingFor, framingForMany, navigationPadding, safeViewportPadding } from './framing.ts';
 
 const driver = { lat: 10.5061, lng: -66.9146 };
 /** A point `meters` north-east of `from` (1 degree of latitude is ~111.32 km; Caracas is near the equator). */
@@ -103,5 +103,21 @@ describe('safeViewportPadding', () => {
     assert.ok(pad.top + pad.bottom <= Math.round(420 * 0.64));
     assert.ok(pad.left + pad.right <= Math.round(320 * 0.5));
     assert.ok(pad.top > 0 && pad.bottom > 0);
+  });
+});
+
+describe('navigationPadding', () => {
+  it('places the driver pointer in the lower third above the bottom controls', () => {
+    const pad = navigationPadding({ mapHeight: 800, bottomOverlayHeight: 160 });
+    const centerY = (800 + pad.top - pad.bottom) / 2;
+    assert.equal(pad.bottom, 160);
+    assert.equal(centerY, 800 - 160 - 68);
+    assert.ok(pad.top + pad.bottom < 800);
+  });
+
+  it('never collapses the viewport on short screens', () => {
+    const pad = navigationPadding({ mapHeight: 300, bottomOverlayHeight: 180 });
+    assert.ok(pad.top + pad.bottom <= 300 - 80);
+    assert.ok(pad.top >= 0 && pad.bottom >= 0);
   });
 });

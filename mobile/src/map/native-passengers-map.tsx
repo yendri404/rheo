@@ -8,7 +8,15 @@ import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothe
 import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
-import { framingFor, framingForMany, safeViewportPadding, type FitPadding, type Framing } from './framing';
+import {
+  framingFor,
+  framingForMany,
+  NAV_ZOOM,
+  navigationPadding,
+  safeViewportPadding,
+  type FitPadding,
+  type Framing,
+} from './framing';
 import { MapFrame } from './map-frame';
 import {
   DRIVER_ICON_SIZE_EXPRESSION,
@@ -109,6 +117,16 @@ export function NativePassengersMap({
   }, [mapSize.width, mapSize.height, topOverlay, topOverlayHeight, fallbackTop, bottomOverlayHeight, bottomOffset, fallbackBottom]);
   const paddingByModeRef = useRef<Record<FocusMode, FitPadding>>(paddingByMode);
   paddingByModeRef.current = paddingByMode;
+  const navPadding = useMemo<FitPadding>(
+    () =>
+      navigationPadding({
+        mapHeight: mapSize.height,
+        bottomOverlayHeight: bottomOverlayHeight > 0 ? bottomOverlayHeight + bottomOffset : fallbackBottom,
+      }),
+    [mapSize.height, bottomOverlayHeight, bottomOffset, fallbackBottom],
+  );
+  const navPaddingRef = useRef<FitPadding>(navPadding);
+  navPaddingRef.current = navPadding;
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
@@ -147,6 +165,9 @@ export function NativePassengersMap({
     mode: FocusMode,
     activeSelectedUserId: string | null,
   ): Framing | null {
+    if (alignToRouteRef.current && driver) {
+      return { center: [driver.lng, driver.lat], zoom: NAV_ZOOM };
+    }
     if (mode === 'selected') {
       const target = resolveSelectedPassenger(driver, list, activeSelectedUserId);
       if (target) return driver ? framingFor(driver, target) : framingForMany(null, [target]);
@@ -170,7 +191,7 @@ export function NativePassengersMap({
     if (easing === 'ease' && duration > 0) {
       animatingUntilRef.current = Date.now() + duration;
     }
-    const padding = paddingByModeRef.current[mode];
+    const padding = alignToRouteRef.current ? navPaddingRef.current : paddingByModeRef.current[mode];
     const bearing = alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0;
     if ('bounds' in framing) {
       camera.fitBounds(framing.bounds, { padding, duration, easing, bearing });
@@ -284,6 +305,10 @@ export function NativePassengersMap({
   }
 
   function focusAll() {
+    if (alignToRouteRef.current) {
+      alignToRouteRef.current = false;
+      setAlignToRoute(false);
+    }
     applyFocus('all', selectedUserIdRef.current);
   }
 
@@ -409,6 +434,8 @@ export function NativePassengersMap({
     if (!anchor) return;
     cameraRef.current?.easeTo({
       center: [anchor.lng, anchor.lat],
+      zoom: NAV_ZOOM,
+      padding: navPaddingRef.current,
       bearing: effectiveDriverHeading,
       duration: 150,
       easing: 'linear',

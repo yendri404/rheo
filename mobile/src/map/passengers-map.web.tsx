@@ -8,7 +8,15 @@ import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothe
 import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
-import { CLOSE_UP_ZOOM, framingFor, framingForMany, safeViewportPadding, type FitPadding } from './framing';
+import {
+  CLOSE_UP_ZOOM,
+  framingFor,
+  framingForMany,
+  NAV_ZOOM,
+  navigationPadding,
+  safeViewportPadding,
+  type FitPadding,
+} from './framing';
 import { registerWebMarkerImages } from './load-marker-images.web';
 import { MapFrame } from './map-frame';
 import {
@@ -63,7 +71,17 @@ function cameraFor(
   selectedUserId: string | null,
   padding: FitPadding,
   bearing = 0,
+  alignToRoute = false,
+  navPadding: FitPadding = padding,
 ) {
+  if (alignToRoute && driver) {
+    return {
+      center: { lng: driver.lng, lat: driver.lat },
+      zoom: NAV_ZOOM,
+      bearing,
+      padding: navPadding,
+    };
+  }
   let framing = null;
   if (focusMode === 'selected') {
     const target = resolveSelectedPassenger(driver, passengers, selectedUserId);
@@ -154,6 +172,16 @@ export function PassengersMap({
   }, [mapSize.width, mapSize.height, topOverlay, topOverlayHeight, fallbackTop, bottomOverlayHeight, bottomOffset, fallbackBottom]);
   const paddingByModeRef = useRef<Record<FocusMode, FitPadding>>(paddingByMode);
   paddingByModeRef.current = paddingByMode;
+  const navPadding = useMemo<FitPadding>(
+    () =>
+      navigationPadding({
+        mapHeight: mapSize.height,
+        bottomOverlayHeight: bottomOverlayHeight > 0 ? bottomOverlayHeight + bottomOffset : fallbackBottom,
+      }),
+    [mapSize.height, bottomOverlayHeight, bottomOffset, fallbackBottom],
+  );
+  const navPaddingRef = useRef<FitPadding>(navPadding);
+  navPaddingRef.current = navPadding;
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
@@ -306,6 +334,8 @@ export function PassengersMap({
       nextSelectedUserId,
       paddingByModeRef.current[mode],
       currentCameraBearing(anchor),
+      alignToRouteRef.current,
+      navPaddingRef.current,
     );
     easeToCamera(map, cam, FOCUS_ANIMATION_MS);
   }
@@ -330,6 +360,8 @@ export function PassengersMap({
       selectedUserIdRef.current,
       paddingByModeRef.current[focusModeRef.current],
       nextBearing,
+      next,
+      navPaddingRef.current,
     );
     if (cam) {
       easeToCamera(map, cam, FOCUS_ANIMATION_MS);
@@ -356,6 +388,10 @@ export function PassengersMap({
   }
 
   function focusAll() {
+    if (alignToRouteRef.current) {
+      alignToRouteRef.current = false;
+      setAlignToRoute(false);
+    }
     applyFocus('all', selectedUserIdRef.current);
   }
 
@@ -530,6 +566,8 @@ export function PassengersMap({
         selectedUserIdRef.current,
         paddingByModeRef.current[focusModeRef.current],
         currentCameraBearing(target),
+        alignToRouteRef.current,
+        navPaddingRef.current,
       );
       if (cam) map.jumpTo(cam);
       return;
@@ -551,6 +589,8 @@ export function PassengersMap({
           selectedUserIdRef.current,
           paddingByModeRef.current[focusModeRef.current],
           currentCameraBearing(target),
+          alignToRouteRef.current,
+          navPaddingRef.current,
         );
         if (cam) map.jumpTo(cam);
       }
@@ -573,6 +613,8 @@ export function PassengersMap({
           selectedUserIdRef.current,
           paddingByModeRef.current[focusModeRef.current],
           alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0,
+          alignToRouteRef.current,
+          navPaddingRef.current,
         );
         if (cam) map.jumpTo(cam);
       }
@@ -616,6 +658,8 @@ export function PassengersMap({
           null,
           paddingByModeRef.current[focusModeRef.current],
           currentCameraBearing(anchor),
+          alignToRouteRef.current,
+          navPaddingRef.current,
         );
         easeToCamera(map, cam, FOCUS_ANIMATION_MS);
       }
@@ -647,6 +691,8 @@ export function PassengersMap({
       selectedUserIdRef.current,
       paddingByModeRef.current[focusModeRef.current],
       currentCameraBearing(shownRef.current),
+      alignToRouteRef.current,
+      navPaddingRef.current,
     );
     easeToCamera(map, cam, 500);
   }, [passengers]);
