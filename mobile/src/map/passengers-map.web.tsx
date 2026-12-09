@@ -10,6 +10,7 @@ import { colors, fonts } from '../ui/theme';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import {
   CLOSE_UP_ZOOM,
+  fitBoundsCamera,
   framingFor,
   framingForMany,
   NAV_ZOOM,
@@ -97,16 +98,17 @@ function cameraFor(
   if ('center' in framing) {
     return { center: { lng: framing.center[0], lat: framing.center[1] }, zoom: framing.zoom, bearing, padding };
   }
-  const [west, south, east, north] = framing.bounds;
-  const bounded =
-    map.cameraForBounds(
-      [
-        [west, south],
-        [east, north],
-      ],
-      { padding, maxZoom: CLOSE_UP_ZOOM, bearing, absolutePadding: true },
-    ) ?? { center: { lng: (west + east) / 2, lat: (south + north) / 2 }, zoom: CLOSE_UP_ZOOM, padding };
-  return { ...bounded, bearing };
+  const canvas = map.getCanvas();
+  const width = canvas.clientWidth || 390;
+  const height = canvas.clientHeight || 700;
+  const fitted = fitBoundsCamera({
+    bounds: framing.bounds,
+    width,
+    height,
+    padding,
+    maxZoom: CLOSE_UP_ZOOM,
+  });
+  return { ...fitted, bearing, padding };
 }
 
 const prefersReducedMotion = () =>

@@ -134,3 +134,34 @@ export function framingForMany(driver: LatLng | null, passengers: ReadonlyArray<
   }
   return { bounds: [west, south, east, north] };
 }
+
+function mercatorY(lat: number): number {
+  const clamped = Math.max(-85.051129, Math.min(85.051129, lat));
+  const rad = (clamped * Math.PI) / 180;
+  return Math.log(Math.tan(Math.PI / 4 + rad / 2));
+}
+
+/**
+ * Pure Web Mercator fit-bounds calculation for MapLibre (512 px base tile).
+ * Unlike `map.cameraForBounds`, this never depends on the map's previous padding or bearing,
+ * so transitioning out of compass-locked navigation zooms out in a single smooth animation.
+ */
+export function fitBoundsCamera(params: {
+  bounds: [west: number, south: number, east: number, north: number];
+  width: number;
+  height: number;
+  padding: FitPadding;
+  maxZoom?: number;
+}): { center: { lng: number; lat: number }; zoom: number } {
+  const { bounds, width, height, padding, maxZoom = CLOSE_UP_ZOOM } = params;
+  const [west, south, east, north] = bounds;
+  const center = { lng: (west + east) / 2, lat: (south + north) / 2 };
+  const availW = Math.max(80, width - padding.left - padding.right);
+  const availH = Math.max(80, height - padding.top - padding.bottom);
+  const lngFrac = Math.abs(east - west) / 360;
+  const latFrac = Math.abs(mercatorY(north) - mercatorY(south)) / (2 * Math.PI);
+  const zoomX = lngFrac > 1e-9 ? Math.log2(availW / (512 * lngFrac)) : maxZoom;
+  const zoomY = latFrac > 1e-9 ? Math.log2(availH / (512 * latFrac)) : maxZoom;
+  const zoom = Math.max(2, Math.min(maxZoom, zoomX, zoomY));
+  return { center, zoom };
+}
