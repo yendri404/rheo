@@ -20,6 +20,8 @@ const AUTH_SETTLE_MS = 350;
 const HEADING_SEND_INTERVAL_MS = 550;
 const HEADING_SEND_MIN_DELTA = 5;
 
+export type RemoteDriverPosition = LocalDriverPosition & { simulated?: boolean };
+
 /**
  * Live positions of waiting passengers on the driver's active trip from /ws/location, and also
  * relays the driver's own position + compass heading over the same authenticated socket so web
@@ -30,7 +32,7 @@ export function usePassengerLocations(
   tripId: string | null,
   enabled: boolean,
   driverPosition: LatLng | null = null,
-  onRemoteDriverPosition?: (position: LocalDriverPosition | null) => void,
+  onRemoteDriverPosition?: (position: RemoteDriverPosition | null) => void,
   driverHeading: number | null = null,
   targetPassengerId: string | null = null,
 ): PassengerLocationMap {
@@ -108,12 +110,13 @@ export function usePassengerLocations(
         const message = JSON.parse(String(event.data));
         if (message.type === 'driver-position') {
           attempt = 0;
-          const { lat, lng, heading } = message;
+          const { lat, lng, heading, simulated } = message;
           if (typeof lat === 'number' && typeof lng === 'number') {
             onRemoteDriverPositionRef.current?.({
               lat,
               lng,
               heading: typeof heading === 'number' && Number.isFinite(heading) ? heading : null,
+              simulated: simulated === true,
             });
           }
           return;

@@ -348,7 +348,7 @@ export function PassengersMap({
     setFollowing(true);
     const map = mapRef.current;
     if (!map) return;
-    const anchor = shownRef.current ?? driverPosition;
+    const anchor = shownRef.current ?? displayDriverPosition ?? driverPosition;
     const nextHeading = resolveDriverHeading(anchor);
     setTargetDriverHeading(nextHeading);
     const nextBearing = next ? nextHeading : 0;
@@ -408,11 +408,9 @@ export function PassengersMap({
       zoom: 15,
       pitch: 0,
       maxPitch: 0,
-      dragRotate: false,
       attributionControl: { compact: true },
     });
     map.touchPitch.disable();
-    map.touchZoomRotate.disableRotation();
     map.on('style.load', () => {
       for (const layer of map.getStyle().layers ?? []) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
@@ -531,6 +529,15 @@ export function PassengersMap({
     map.on('dragstart', () => {
       followRef.current = false;
       setFollowing(false);
+    });
+    map.on('rotatestart', (event) => {
+      if (!event.originalEvent) return;
+      followRef.current = false;
+      setFollowing(false);
+      if (alignToRouteRef.current) {
+        alignToRouteRef.current = false;
+        setAlignToRoute(false);
+      }
     });
     mapRef.current = map;
     return () => {
@@ -682,7 +689,7 @@ export function PassengersMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !followRef.current) return;
+    if (!map || !followRef.current || alignToRouteRef.current) return;
     const cam = cameraFor(
       map,
       shownRef.current,

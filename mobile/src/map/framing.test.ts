@@ -107,11 +107,11 @@ describe('safeViewportPadding', () => {
 });
 
 describe('navigationPadding', () => {
-  it('places the driver pointer in the lower third above the bottom controls', () => {
+  it('places the driver pointer lower-center above the bottom controls', () => {
     const pad = navigationPadding({ mapHeight: 800, bottomOverlayHeight: 160 });
     const centerY = (800 + pad.top - pad.bottom) / 2;
     assert.equal(pad.bottom, 160);
-    assert.equal(centerY, 800 - 160 - 68);
+    assert.equal(centerY, 800 - 160 - 110);
     assert.ok(pad.top + pad.bottom < 800);
   });
 

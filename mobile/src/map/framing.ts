@@ -4,12 +4,12 @@ import { distanceMeters, type LatLng } from './proximity.ts';
 export const DRIVER_ZOOM = 15;
 /** Street level: used instead of fitting bounds when driver and passenger are almost together. */
 export const CLOSE_UP_ZOOM = 17;
-/** Close turn-by-turn navigation zoom when the compass is locked to the route. */
-export const NAV_ZOOM = 17.5;
+/** Close turn-by-turn navigation zoom when the compass is locked to the route (Google Maps GPS feel). */
+export const NAV_ZOOM = 18.2;
 /** Below this distance, fitting bounds would zoom in absurdly far, so we center at CLOSE_UP_ZOOM. */
 const CLOSE_UP_METERS = 120;
-/** Vertical clearance above the bottom controls where the driver pointer sits in navigation mode. */
-const NAV_POINTER_BOTTOM_CLEARANCE = 68;
+/** Vertical clearance above the bottom controls so the driver pointer sits lower-center with road ahead. */
+const NAV_POINTER_BOTTOM_CLEARANCE = 110;
 const NAV_MIN_OPEN_BAND = 80;
 
 type LngLat = [lng: number, lat: number];

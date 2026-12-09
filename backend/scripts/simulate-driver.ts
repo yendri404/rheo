@@ -94,7 +94,7 @@ function connect(): void {
     timer = setInterval(() => {
       const fraction = ((Date.now() - startedAt) % lapMs) / lapMs;
       const position = pointAt(fraction);
-      socket.send(JSON.stringify({ type: 'position', ...position }));
+      socket.send(JSON.stringify({ type: 'position', ...position, simulated: true }));
       sent += 1;
       if (sent % 10 === 1) console.log(`#${sent} lat=${position.lat} lng=${position.lng} heading=${position.heading}`);
     }, intervalMs);

@@ -101,7 +101,6 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       zoom: ZOOM,
       pitch: 0,
       maxPitch: 0,
-      dragRotate: false,
       attributionControl: { compact: true },
     });
     map.touchPitch.disable();

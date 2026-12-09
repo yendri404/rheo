@@ -254,7 +254,7 @@ export function NativePassengersMap({
   }, [passengers, selectedUserId, ready, reduceMotion]);
 
   useEffect(() => {
-    if (ready && followRef.current) {
+    if (ready && followRef.current && !alignToRouteRef.current) {
       moveCamera(
         framingForMode(shownRef.current, passengers, focusModeRef.current, selectedUserIdRef.current),
         reduceMotion ? 0 : 500,
@@ -466,7 +466,7 @@ export function NativePassengersMap({
           right: 12,
         }}
         dragPan
-        touchRotate={false}
+        touchRotate
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >

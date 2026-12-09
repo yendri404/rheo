@@ -26,6 +26,7 @@ const positionFields = z.object({
 const positionMessage = positionFields.extend({
   type: z.literal('position'),
   targetUserId: z.string().nullable().optional(),
+  simulated: z.boolean().optional(),
 });
 const driverTargetMessage = z.object({
   type: z.literal('driver-target'),
@@ -42,7 +43,7 @@ export type PositionReport = z.infer<typeof positionFields>;
 /** `relayed`/`throttled` both mean "keep sending"; `no-trip` means the driver should stop tracking. */
 export type ReportOutcome = 'relayed' | 'throttled' | 'no-trip';
 
-type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date };
+type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date; simulated: boolean };
 type PassengerPosition = { userId: string; lat: number; lng: number; heading: number | null; at: Date };
 type Client = { socket: WebSocket; user: User; alive: boolean };
 
@@ -149,7 +150,11 @@ export class LocationRelay {
   }
 
   /** Shared by the WebSocket and the HTTP endpoint the phone uses while the app is in the background. */
-  async report(driver: User, position: PositionReport, senderSocket?: WebSocket): Promise<ReportOutcome> {
+  async report(
+    driver: User,
+    position: PositionReport & { simulated?: boolean },
+    senderSocket?: WebSocket,
+  ): Promise<ReportOutcome> {
     const now = new Date();
     const previous = this.#reportedAt.get(driver.id);
     if (previous !== undefined && now.getTime() - previous < MIN_INTERVAL_MS) return 'throttled';
@@ -166,8 +171,8 @@ export class LocationRelay {
     }
 
     this.#reportedAt.set(driver.id, now.getTime());
-    const { lat, lng, heading } = position;
-    const last: DriverPosition = { lat, lng, heading: heading ?? null, at: now };
+    const { lat, lng, heading, simulated } = position;
+    const last: DriverPosition = { lat, lng, heading: heading ?? null, at: now, simulated: Boolean(simulated) };
     for (const trip of own) {
       this.#last.set(trip.id, last);
       for (const client of this.#clients) {
@@ -265,10 +270,20 @@ export class LocationRelay {
 
 function send(client: Client, position: DriverPosition): void {
   if (client.socket.readyState !== client.socket.OPEN) return;
-  const { lat, lng, heading, at } = position;
+  const { lat, lng, heading, at, simulated } = position;
   // `ageMs` lets the phone judge freshness without its clock having to match the server's.
   const ageMs = Math.max(0, Date.now() - at.getTime());
-  client.socket.send(JSON.stringify({ type: 'driver-position', lat, lng, heading, at: at.toISOString(), ageMs }));
+  client.socket.send(
+    JSON.stringify({
+      type: 'driver-position',
+      lat,
+      lng,
+      heading,
+      at: at.toISOString(),
+      ageMs,
+      ...(simulated ? { simulated: true } : {}),
+    }),
+  );
 }
 
 function sendPassengerPosition(client: Client, tripId: string, position: PassengerPosition): void {

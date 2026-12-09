@@ -229,6 +229,7 @@ function sendDriverPosition(pos: LatLng, heading: number, targetUserId: string |
       lng: Number(pos.lng.toFixed(6)),
       heading,
       targetUserId,
+      simulated: true,
     }),
   );
 }
