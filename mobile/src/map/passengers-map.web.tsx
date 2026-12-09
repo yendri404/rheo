@@ -104,11 +104,9 @@ function cameraFor(
         [west, south],
         [east, north],
       ],
-      { padding, maxZoom: CLOSE_UP_ZOOM },
-    ) ?? { center: { lng: (west + east) / 2, lat: (south + north) / 2 }, zoom: CLOSE_UP_ZOOM };
-  // `cameraForBounds` already offsets `center` and `zoom` for `padding`; reset map padding to 0
-  // so it is never double-applied after a close-up `center` stop.
-  return { ...bounded, bearing, padding: ZERO_PADDING };
+      { padding, maxZoom: CLOSE_UP_ZOOM, bearing, absolutePadding: true },
+    ) ?? { center: { lng: (west + east) / 2, lat: (south + north) / 2 }, zoom: CLOSE_UP_ZOOM, padding };
+  return { ...bounded, bearing };
 }
 
 const prefersReducedMotion = () =>
