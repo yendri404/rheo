@@ -185,8 +185,11 @@ export function PassengersMap({
   onRoutePoseChangeRef.current = onRoutePoseChange;
 
   useEffect(() => {
-    onRoutePoseChangeRef.current?.({ position: snappedDriverPosition, heading: routeRoadHeading });
-  }, [snappedDriverPosition, routeRoadHeading]);
+    onRoutePoseChangeRef.current?.({
+      position: snappedDriverPosition,
+      heading: alignToRoute ? routeRoadHeading : null,
+    });
+  }, [snappedDriverPosition, routeRoadHeading, alignToRoute]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
@@ -244,8 +247,11 @@ export function PassengersMap({
   passengersGeoJsonRef.current = passengersGeoJson;
 
   function resolveDriverHeading(point: LatLng | null): number {
-    const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
-    return roadHeading ?? driverHeadingRef.current ?? movementHeadingRef.current;
+    if (alignToRouteRef.current) {
+      const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
+      if (roadHeading !== null) return roadHeading;
+    }
+    return driverHeadingRef.current ?? movementHeadingRef.current;
   }
 
   function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading = effectiveDriverHeadingRef.current) {
@@ -302,7 +308,9 @@ export function PassengersMap({
     const map = mapRef.current;
     if (!map) return;
     const anchor = shownRef.current ?? driverPosition;
-    const nextBearing = next ? resolveDriverHeading(anchor) : 0;
+    const nextHeading = resolveDriverHeading(anchor);
+    setTargetDriverHeading(nextHeading);
+    const nextBearing = next ? nextHeading : 0;
     const cam = cameraFor(
       map,
       anchor,
@@ -562,12 +570,12 @@ export function PassengersMap({
     frameRef.current = requestAnimationFrame(step);
   }, [displayDriverPosition]);
 
-  // Update target driver rotation when route or fallback compass/GPS heading changes.
+  // Update target driver rotation when compass/GPS heading, route, or route-alignment mode changes.
   useEffect(() => {
     const point = shownRef.current ?? displayDriverPosition;
     if (!point) return;
     setTargetDriverHeading(resolveDriverHeading(point));
-  }, [driverHeading, drivingRoute]);
+  }, [driverHeading, drivingRoute, alignToRoute]);
 
   // Apply smoothed driver rotation immediately to the GPU symbol layer, and lock camera bearing
   // to rotation changes whenever route-alignment is active (even if the user pans/zooms).

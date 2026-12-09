@@ -38,7 +38,7 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
         pressed && styles.pressed,
       ]}
     >
-      <Svg width={36} height={36} viewBox="0 0 36 36">
+      <Svg width={46} height={46} viewBox="0 0 36 36">
         <Circle
           cx={18}
           cy={18}
@@ -49,8 +49,8 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
         />
         <SvgText
           x={18}
-          y={8.4}
-          fontSize={7}
+          y={8.6}
+          fontSize={7.5}
           fontWeight="bold"
           fill={alignedToRoute ? colors.white : colors.dark}
           textAnchor="middle"
@@ -59,14 +59,14 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
         </SvgText>
         <G transform={`rotate(${needleAngle.toFixed(1)}, 18, 18)`}>
           {/* Forward / North tip */}
-          <Polygon points="18,9 22,18 18,16.2 14,18" fill={alignedToRoute ? colors.accent : colors.primary} />
+          <Polygon points="18,8.5 22.5,18 18,16 13.5,18" fill={alignedToRoute ? colors.accent : colors.primary} />
           {/* Rear / South tail */}
           <Polygon
-            points="18,27 22,18 18,19.8 14,18"
+            points="18,27.5 22.5,18 18,20 13.5,18"
             fill={alignedToRoute ? colors.white : colors.dark}
             opacity={alignedToRoute ? 0.85 : 0.45}
           />
-          <Circle cx={18} cy={18} r={2.2} fill={alignedToRoute ? colors.white : colors.dark} />
+          <Circle cx={18} cy={18} r={2.4} fill={alignedToRoute ? colors.white : colors.dark} />
         </G>
       </Svg>
     </Pressable>
@@ -75,11 +75,11 @@ export function CompassButton({ facingHeading, mapBearing, alignedToRoute, onPre
 
 const styles = StyleSheet.create({
   button: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: colors.white,
-    borderWidth: 2,
+    borderWidth: 2.5,
     borderColor: colors.dark,
     alignItems: 'center',
     justifyContent: 'center',
@@ -93,7 +93,7 @@ const styles = StyleSheet.create({
   buttonActive: {
     backgroundColor: colors.primary,
     borderColor: colors.white,
-    borderWidth: 2.5,
+    borderWidth: 3,
   },
   pressed: { opacity: 0.85 },
 });

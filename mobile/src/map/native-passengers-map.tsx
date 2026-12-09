@@ -377,14 +377,17 @@ export function NativePassengersMap({
   onRoutePoseChangeRef.current = onRoutePoseChange;
 
   useEffect(() => {
-    onRoutePoseChangeRef.current?.({ position: snappedDriverPosition, heading: routeRoadHeading });
-  }, [snappedDriverPosition, routeRoadHeading]);
+    onRoutePoseChangeRef.current?.({
+      position: snappedDriverPosition,
+      heading: alignToRoute ? routeRoadHeading : null,
+    });
+  }, [snappedDriverPosition, routeRoadHeading, alignToRoute]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
   }, []);
 
-  const rawDriverHeading = shownRoadHeading ?? driverHeading ?? movementHeading;
+  const rawDriverHeading = (alignToRoute ? shownRoadHeading : null) ?? driverHeading ?? movementHeading;
   const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
   effectiveDriverHeadingRef.current = effectiveDriverHeading;
   useEffect(() => {
