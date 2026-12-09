@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
-import { useSmoothedHeadingMap } from '../location/use-smoothed-heading';
+import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { colors, fonts } from '../ui/theme';
-import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
+import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import { CLOSE_UP_ZOOM, framingFor, framingForMany, safeViewportPadding, type FitPadding } from './framing';
 import { registerWebMarkerImages } from './load-marker-images.web';
 import { MapFrame } from './map-frame';
@@ -25,7 +25,7 @@ import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
-const GLIDE_MS = 1_800;
+const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
 const ZERO_PADDING: FitPadding = { top: 0, bottom: 0, left: 0, right: 0 };
 
@@ -103,6 +103,7 @@ export function PassengersMap({
   topOverlay,
   bottomAction,
   fetchRoute,
+  onRoutePoseChange,
 }: PassengersMapProps) {
   const insets = useSafeAreaInsets();
   const containerRef = useRef<ComponentRef<typeof View>>(null);
@@ -113,6 +114,10 @@ export function PassengersMap({
   const driverHeadingRef = useRef<number | null>(driverHeading);
   driverHeadingRef.current = driverHeading;
   const movementHeadingRef = useRef<number>(0);
+  const [targetDriverHeading, setTargetDriverHeading] = useState<number>(driverHeading ?? 0);
+  const smoothDriverHeading = useSmoothedAngle(targetDriverHeading, 220, prefersReducedMotion()) ?? targetDriverHeading;
+  const effectiveDriverHeadingRef = useRef<number>(smoothDriverHeading);
+  effectiveDriverHeadingRef.current = smoothDriverHeading;
   const driverGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
   const frameRef = useRef<number | null>(null);
   const animatingUntilRef = useRef(0);
@@ -161,9 +166,31 @@ export function PassengersMap({
     [selectedPassenger],
   );
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
-  const activeRoute = useMemo(
-    () => (drivingRoute ? trimRouteToDriver(drivingRoute, driverPosition) : null),
+  const drivingRouteRef = useRef(drivingRoute);
+  drivingRouteRef.current = drivingRoute;
+  const snappedDriverPosition = useMemo(
+    () => snapPositionToRoute(drivingRoute, driverPosition),
     [drivingRoute, driverPosition],
+  );
+  const displayDriverPosition = snappedDriverPosition ?? driverPosition;
+  const routeRoadHeading = useMemo(
+    () => routeBearingAtPosition(drivingRoute, driverPosition),
+    [drivingRoute, driverPosition],
+  );
+  const onRoutePoseChangeRef = useRef(onRoutePoseChange);
+  onRoutePoseChangeRef.current = onRoutePoseChange;
+
+  useEffect(() => {
+    onRoutePoseChangeRef.current?.({ position: snappedDriverPosition, heading: routeRoadHeading });
+  }, [snappedDriverPosition, routeRoadHeading]);
+
+  useEffect(() => () => {
+    onRoutePoseChangeRef.current?.({ position: null, heading: null });
+  }, []);
+
+  const activeRoute = useMemo(
+    () => (drivingRoute ? trimRouteToDriver(drivingRoute, displayDriverPosition) : null),
+    [drivingRoute, displayDriverPosition],
   );
   const routeGeoJson = useMemo(() => routeToGeoJson(activeRoute), [activeRoute]);
   const routeGeoJsonRef = useRef(routeGeoJson);
@@ -212,8 +239,12 @@ export function PassengersMap({
   const passengersGeoJsonRef = useRef(passengersGeoJson);
   passengersGeoJsonRef.current = passengersGeoJson;
 
-  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null) {
-    const heading = driverHeadingRef.current ?? movementHeadingRef.current;
+  function resolveDriverHeading(point: LatLng | null): number {
+    const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
+    return roadHeading ?? driverHeadingRef.current ?? movementHeadingRef.current;
+  }
+
+  function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading = effectiveDriverHeadingRef.current) {
     const fc = singlePointGeoJson(point, { heading });
     driverGeoJsonRef.current = fc;
     const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
@@ -413,11 +444,11 @@ export function PassengersMap({
     };
   }, []);
 
-  // Glide the driver marker between GPS fixes.
+  // Glide the driver marker between GPS fixes (snapped to the active route when on-road).
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !driverPosition) return;
-    const target: LatLng = { lng: driverPosition.lng, lat: driverPosition.lat };
+    if (!map || !displayDriverPosition) return;
+    const target: LatLng = { lng: displayDriverPosition.lng, lat: displayDriverPosition.lat };
     const from = shownRef.current;
     if (from) {
       const movedBearing = bearingDegrees(from, target);
@@ -426,7 +457,10 @@ export function PassengersMap({
 
     if (!from) {
       shownRef.current = target;
-      syncDriverSource(map, target);
+      const initialHeading = resolveDriverHeading(target);
+      effectiveDriverHeadingRef.current = initialHeading;
+      setTargetDriverHeading(initialHeading);
+      syncDriverSource(map, target, initialHeading);
       const cam = cameraFor(
         map,
         target,
@@ -442,7 +476,10 @@ export function PassengersMap({
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     if (prefersReducedMotion()) {
       shownRef.current = target;
-      syncDriverSource(map, target);
+      const nextHeading = resolveDriverHeading(target);
+      effectiveDriverHeadingRef.current = nextHeading;
+      setTargetDriverHeading(nextHeading);
+      syncDriverSource(map, target, nextHeading);
       if (followRef.current) {
         const cam = cameraFor(
           map,
@@ -461,7 +498,9 @@ export function PassengersMap({
       const t = Math.min(1, (time - startedAt) / GLIDE_MS);
       const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
       shownRef.current = point;
-      syncDriverSource(map, point);
+      const nextHeading = resolveDriverHeading(point);
+      setTargetDriverHeading(nextHeading);
+      syncDriverSource(map, point, effectiveDriverHeadingRef.current);
       if (followRef.current && time >= animatingUntilRef.current) {
         const cam = cameraFor(
           map,
@@ -476,14 +515,21 @@ export function PassengersMap({
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
     };
     frameRef.current = requestAnimationFrame(step);
-  }, [driverPosition]);
+  }, [displayDriverPosition]);
 
-  // Update driver rotation immediately as the compass/gyro turns (without restarting glide).
+  // Update target driver rotation when route or fallback compass/GPS heading changes.
+  useEffect(() => {
+    const point = shownRef.current ?? displayDriverPosition;
+    if (!point) return;
+    setTargetDriverHeading(resolveDriverHeading(point));
+  }, [driverHeading, drivingRoute]);
+
+  // Apply smoothed driver rotation immediately to the GPU symbol layer.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !shownRef.current) return;
-    syncDriverSource(map, shownRef.current);
-  }, [driverHeading]);
+    syncDriverSource(map, shownRef.current, smoothDriverHeading);
+  }, [smoothDriverHeading]);
 
   // Once the selected passenger is picked up, clear the manual selection so the route
   // automatically recalculates to the next closest passenger and smoothly re-frames.

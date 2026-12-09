@@ -2,11 +2,11 @@ import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
 import { dampHeading, shouldEmitHeading } from './heading';
 
-/** Calm liquid-compass damping (ms) and max turn speed (deg/s) so magnetic glitches can't spin the icon. */
-const DAMPING_TAU_MS = 650;
-const MAX_SLEW_DEG_PER_SEC = 90;
-/** Ignore tiny hand-tremor jitter before feeding the damper (keeps the needle rock-solid at rest). */
-const INPUT_DEADBAND_DEG = 5;
+/** Responsive fluid compass damping (ms) and max turn speed (deg/s) so turns track crisply without magnetic whips. */
+const DAMPING_TAU_MS = 280;
+const MAX_SLEW_DEG_PER_SEC = 180;
+/** Ignore tiny hand-tremor jitter before feeding the damper (keeps the needle steady at rest). */
+const INPUT_DEADBAND_DEG = 3;
 /** Smooth 30 Hz local UI updates while moving; network sends stay throttled separately (1 s driver / 2 s passenger). */
 const MIN_EMIT_INTERVAL_MS = 33;
 const MIN_EMIT_DELTA_DEG = 0.5;

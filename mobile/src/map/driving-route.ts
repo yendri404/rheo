@@ -1,4 +1,5 @@
 import type { DrivingRoute } from '../api/types';
+import { bearingDegrees } from '../location/heading.ts';
 import { distanceMeters, type LatLng } from './proximity.ts';
 
 export type RouteTarget = { userId: string; lat: number; lng: number };
@@ -78,14 +79,17 @@ function polylineLengthMeters(coords: ReadonlyArray<[number, number]>): number {
   return total;
 }
 
-/**
- * Trims already-driven segments behind `driverPosition` and anchors the route start at the driver's
- * current position, scaling remaining road distance and ETA proportionally with zero extra API calls.
- */
-export function trimRouteToDriver(route: DrivingRoute, driverPosition: LatLng | null): DrivingRoute {
-  const coords = route.coordinates;
-  if (!driverPosition || coords.length < 2) return route;
+/** Max distance from the route polyline for the driver pointer to inherit the road's direction. */
+export const ROUTE_HEADING_MAX_OFFSET_METERS = 40;
+/** Max distance from the route polyline to snap the driver icon onto the road (absorbs urban GPS drift). */
+export const ROUTE_SNAP_MAX_OFFSET_METERS = 30;
+/** Lookahead along the polyline so tiny micro-segments at intersections don't jitter the bearing. */
+const ROUTE_HEADING_LOOKAHEAD_METERS = 15;
 
+function projectOntoPolyline(
+  coords: ReadonlyArray<[number, number]>,
+  point: LatLng,
+): { seg: number; proj: [number, number]; dist: number } {
   let bestSeg = 0;
   let bestProj: [number, number] = coords[0]!;
   let bestDist = Number.POSITIVE_INFINITY;
@@ -96,13 +100,13 @@ export function trimRouteToDriver(route: DrivingRoute, driverPosition: LatLng | 
     const cosLat = Math.cos((((aLat + bLat) / 2) * Math.PI) / 180);
     const abX = (bLng - aLng) * cosLat;
     const abY = bLat - aLat;
-    const apX = (driverPosition.lng - aLng) * cosLat;
-    const apY = driverPosition.lat - aLat;
+    const apX = (point.lng - aLng) * cosLat;
+    const apY = point.lat - aLat;
     const lenSq = abX * abX + abY * abY;
     const t = lenSq > 0 ? Math.max(0, Math.min(1, (apX * abX + apY * abY) / lenSq)) : 0;
     const projLng = aLng + (bLng - aLng) * t;
     const projLat = aLat + (bLat - aLat) * t;
-    const dist = distanceMeters(driverPosition, { lat: projLat, lng: projLng });
+    const dist = distanceMeters(point, { lat: projLat, lng: projLng });
     // Prefer the further-along segment on ties (e.g. when sitting right on a shared vertex).
     if (dist <= bestDist) {
       bestDist = dist;
@@ -110,6 +114,80 @@ export function trimRouteToDriver(route: DrivingRoute, driverPosition: LatLng | 
       bestProj = [projLng, projLat];
     }
   }
+
+  return { seg: bestSeg, proj: bestProj, dist: bestDist };
+}
+
+/**
+ * Snaps `driverPosition` onto the closest point of `route` when within `maxOffsetMeters`,
+ * mitigating urban GPS drift. Returns `null` when there is no route or the driver is off-route.
+ */
+export function snapPositionToRoute(
+  route: DrivingRoute | null,
+  driverPosition: LatLng | null,
+  maxOffsetMeters = ROUTE_SNAP_MAX_OFFSET_METERS,
+): LatLng | null {
+  if (!route || !driverPosition || route.coordinates.length < 2) return null;
+  const { proj, dist } = projectOntoPolyline(route.coordinates, driverPosition);
+  if (dist > maxOffsetMeters) return null;
+  return { lat: proj[1], lng: proj[0] };
+}
+
+/**
+ * Returns the forward road bearing (`[0, 360)`) along `route` at `driverPosition`, or `null` when
+ * there is no usable route or the driver is too far off-route (`> maxOffsetMeters`).
+ */
+export function routeBearingAtPosition(
+  route: DrivingRoute | null,
+  driverPosition: LatLng | null,
+  maxOffsetMeters = ROUTE_HEADING_MAX_OFFSET_METERS,
+): number | null {
+  if (!route || !driverPosition || route.coordinates.length < 2) return null;
+  const coords = route.coordinates;
+  const { seg, proj, dist } = projectOntoPolyline(coords, driverPosition);
+  if (dist > maxOffsetMeters) return null;
+
+  let cursor = proj;
+  let target = proj;
+  let remaining = ROUTE_HEADING_LOOKAHEAD_METERS;
+
+  for (let i = seg + 1; i < coords.length; i += 1) {
+    const next = coords[i]!;
+    const segLen = distanceMeters({ lat: cursor[1], lng: cursor[0] }, { lat: next[1], lng: next[0] });
+    if (segLen <= 0) continue;
+    if (segLen >= remaining) {
+      const ratio = remaining / segLen;
+      target = [cursor[0] + (next[0] - cursor[0]) * ratio, cursor[1] + (next[1] - cursor[1]) * ratio];
+      remaining = 0;
+      break;
+    }
+    remaining -= segLen;
+    cursor = next;
+    target = next;
+  }
+
+  const forward = bearingDegrees({ lat: proj[1], lng: proj[0] }, { lat: target[1], lng: target[0] }, 0.5);
+  if (forward !== null) return forward;
+
+  // At the very end of the polyline, inherit the direction of the last non-degenerate road segment.
+  for (let i = seg; i >= 0; i -= 1) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    const fallback = bearingDegrees({ lat: a[1], lng: a[0] }, { lat: b[1], lng: b[0] }, 0.5);
+    if (fallback !== null) return fallback;
+  }
+  return null;
+}
+
+/**
+ * Trims already-driven segments behind `driverPosition` and anchors the route start at the driver's
+ * current position, scaling remaining road distance and ETA proportionally with zero extra API calls.
+ */
+export function trimRouteToDriver(route: DrivingRoute, driverPosition: LatLng | null): DrivingRoute {
+  const coords = route.coordinates;
+  if (!driverPosition || coords.length < 2) return route;
+
+  const { seg: bestSeg, proj: bestProj, dist: bestDist } = projectOntoPolyline(coords, driverPosition);
 
   const trimmed: [number, number][] = [[driverPosition.lng, driverPosition.lat]];
   if (bestDist > 5) trimmed.push(bestProj);

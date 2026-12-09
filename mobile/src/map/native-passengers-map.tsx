@@ -4,9 +4,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
-import { useSmoothedHeadingMap } from '../location/use-smoothed-heading';
+import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { colors, fonts } from '../ui/theme';
-import { formatDuration, routeToGeoJson, trimRouteToDriver } from './driving-route';
+import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import { framingFor, framingForMany, safeViewportPadding, type FitPadding, type Framing } from './framing';
 import { MapFrame } from './map-frame';
 import {
@@ -23,7 +23,7 @@ import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
-const GLIDE_MS = 1_800;
+const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
@@ -63,6 +63,7 @@ export function NativePassengersMap({
   topOverlay,
   bottomAction,
   fetchRoute,
+  onRoutePoseChange,
 }: PassengersMapProps) {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraRef>(null);
@@ -106,6 +107,23 @@ export function NativePassengersMap({
 
   const labels = useMemo(() => buildPassengerLabels(passengers), [passengers]);
   const nearest = useMemo(() => nearestPassenger(driverPosition, passengers), [driverPosition, passengers]);
+  const selectedPassenger = useMemo(
+    () => resolveSelectedPassenger(driverPosition, passengers, selectedUserId),
+    [driverPosition, passengers, selectedUserId],
+  );
+  const routeTarget = useMemo(
+    () =>
+      selectedPassenger
+        ? { userId: selectedPassenger.userId, lat: selectedPassenger.lat, lng: selectedPassenger.lng }
+        : null,
+    [selectedPassenger],
+  );
+  const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
+  const snappedDriverPosition = useMemo(
+    () => snapPositionToRoute(drivingRoute, driverPosition),
+    [drivingRoute, driverPosition],
+  );
+  const displayDriverPosition = snappedDriverPosition ?? driverPosition;
 
   function framingForMode(
     driver: LatLng | null,
@@ -145,8 +163,8 @@ export function NativePassengersMap({
   }
 
   useEffect(() => {
-    if (!driverPosition) return;
-    const target = { lat: driverPosition.lat, lng: driverPosition.lng };
+    if (!displayDriverPosition) return;
+    const target = { lat: displayDriverPosition.lat, lng: displayDriverPosition.lng };
     const from = shownRef.current;
     if (from) {
       const movedBearing = bearingDegrees(from, target);
@@ -175,7 +193,7 @@ export function NativePassengersMap({
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
     };
     frameRef.current = requestAnimationFrame(step);
-  }, [driverPosition, reduceMotion]);
+  }, [displayDriverPosition, reduceMotion]);
 
   useEffect(() => () => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -254,10 +272,6 @@ export function NativePassengersMap({
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;
   const nearestId = nearest?.passenger.userId ?? null;
-  const selectedPassenger = useMemo(
-    () => resolveSelectedPassenger(driverPosition, passengers, selectedUserId),
-    [driverPosition, passengers, selectedUserId],
-  );
   const selectedId = selectedPassenger?.userId ?? null;
   const selectedLabel = selectedPassenger ? labels[selectedPassenger.userId] ?? selectedPassenger.name : null;
   const isShowingAll = focusMode === 'all' && following;
@@ -269,17 +283,9 @@ export function NativePassengersMap({
           : null
         : { label: 'Ver todos', onPress: focusAll }
       : null;
-  const routeTarget = useMemo(
-    () =>
-      selectedPassenger
-        ? { userId: selectedPassenger.userId, lat: selectedPassenger.lat, lng: selectedPassenger.lng }
-        : null,
-    [selectedPassenger],
-  );
-  const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
   const activeRoute = useMemo(
-    () => (drivingRoute ? trimRouteToDriver(drivingRoute, driverPosition) : null),
-    [drivingRoute, driverPosition],
+    () => (drivingRoute ? trimRouteToDriver(drivingRoute, displayDriverPosition) : null),
+    [drivingRoute, displayDriverPosition],
   );
   const routeGeoJson = useMemo(() => routeToGeoJson(activeRoute), [activeRoute]);
   const selectedDistanceMeters =
@@ -333,7 +339,27 @@ export function NativePassengersMap({
     };
   }, [passengers, labels, driverPosition, selectedId, nearestId, smoothPassengerHeadings]);
 
-  const effectiveDriverHeading = driverHeading ?? movementHeading;
+  const routeRoadHeading = useMemo(
+    () => routeBearingAtPosition(drivingRoute, driverPosition),
+    [drivingRoute, driverPosition],
+  );
+  const shownRoadHeading = useMemo(
+    () => routeBearingAtPosition(drivingRoute, shown ?? displayDriverPosition),
+    [drivingRoute, shown, displayDriverPosition],
+  );
+  const onRoutePoseChangeRef = useRef(onRoutePoseChange);
+  onRoutePoseChangeRef.current = onRoutePoseChange;
+
+  useEffect(() => {
+    onRoutePoseChangeRef.current?.({ position: snappedDriverPosition, heading: routeRoadHeading });
+  }, [snappedDriverPosition, routeRoadHeading]);
+
+  useEffect(() => () => {
+    onRoutePoseChangeRef.current?.({ position: null, heading: null });
+  }, []);
+
+  const rawDriverHeading = shownRoadHeading ?? driverHeading ?? movementHeading;
+  const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
   const driverGeoJson = useMemo(
     () => singlePointGeoJson(shown, { heading: effectiveDriverHeading }),
     [shown, effectiveDriverHeading],
@@ -367,14 +393,12 @@ export function NativePassengersMap({
             <Layer
               id="driving-route-casing"
               type="line"
-              beforeId="driving-route-line"
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
               paint={{ 'line-color': colors.primary, 'line-width': 8, 'line-opacity': 0.5 }}
             />
             <Layer
               id="driving-route-line"
               type="line"
-              beforeId="passenger-icons"
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
               paint={{ 'line-color': colors.primaryLight, 'line-width': 5.5, 'line-opacity': 0.85 }}
             />

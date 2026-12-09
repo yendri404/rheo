@@ -7,6 +7,7 @@ import { readStoredToken } from '../session/stored-session';
 import { colors } from '../ui/theme';
 import { publishLocalDriverPosition } from './driver-position-store';
 import { GPS_INTERVAL_MS, shouldReport, shouldStopTracking, toPositionReport, type SentReport } from './position-report';
+import type { LocationIssue } from './web-geolocation';
 
 /**
  * The driver's live GPS (native). Runs only while a trip is open and keeps running with the phone
@@ -23,6 +24,27 @@ import { GPS_INTERVAL_MS, shouldReport, shouldStopTracking, toPositionReport, ty
 
 /** `background`: shared even with the phone locked. `foreground`: only while the app is open. */
 export type TrackingMode = 'background' | 'foreground' | 'denied';
+export type TrackingState = { mode: TrackingMode | null; issue: LocationIssue; hint: string | null };
+
+type StateListener = (state: TrackingState) => void;
+let trackingState: TrackingState = { mode: null, issue: null, hint: null };
+const stateListeners = new Set<StateListener>();
+
+function emitState(next: TrackingState): void {
+  if (trackingState.mode === next.mode && trackingState.issue === next.issue && trackingState.hint === next.hint) {
+    return;
+  }
+  trackingState = next;
+  for (const listener of stateListeners) listener(next);
+}
+
+export function subscribeDriverTracking(listener: StateListener): () => void {
+  listener(trackingState);
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
 
 const TASK_NAME = 'driver-location';
 /**
@@ -63,7 +85,7 @@ async function sendPosition(coords: Location.LocationObjectCoords): Promise<void
   const now = Date.now();
   const report = toPositionReport(coords);
   const next = { lat: report.lat, lng: report.lng };
-  publishLocalDriverPosition(report);
+  publishLocalDriverPosition({ ...report, accuracy: coords.accuracy });
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };
   const sentDuring = generation;
@@ -90,7 +112,10 @@ export function startDriverTracking(): Promise<TrackingMode> {
     generation += 1;
     lastSent = null; // A new trip reports its first fix immediately.
     const foreground = await Location.requestForegroundPermissionsAsync();
-    if (!foreground.granted) return 'denied';
+    if (!foreground.granted) {
+      emitState({ mode: 'denied', issue: 'denied', hint: null });
+      return 'denied';
+    }
 
     const background = await Location.requestBackgroundPermissionsAsync().catch(() => ({ granted: false }));
     if (background.granted) {
@@ -108,6 +133,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
           },
         });
       }
+      emitState({ mode: 'background', issue: null, hint: null });
       return 'background';
     }
 
@@ -115,6 +141,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
     if (!foregroundWatch) {
       foregroundWatch = await Location.watchPositionAsync(GPS_OPTIONS, ({ coords }) => void sendPosition(coords));
     }
+    emitState({ mode: 'foreground', issue: null, hint: null });
     return 'foreground';
   });
 }
@@ -122,6 +149,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
 export function stopDriverTracking(): Promise<void> {
   return serial(async () => {
     publishLocalDriverPosition(null);
+    emitState({ mode: null, issue: null, hint: null });
     foregroundWatch?.remove();
     foregroundWatch = null;
     if (await Location.hasStartedLocationUpdatesAsync(TASK_NAME).catch(() => false)) {

@@ -29,6 +29,8 @@ export type PassengersMapProps = {
   bottomAction?: ReactNode;
   /** Optional backend route fetcher (OSRM + Valhalla fallback, cached server-side). */
   fetchRoute?: RouteFetcher;
+  /** Called when the driver's road-snapped position or road-aligned heading changes (nulls when off-route). */
+  onRoutePoseChange?: (pose: { position: LatLng | null; heading: number | null }) => void;
 };
 
 function loadNativeMap(): ComponentType<PassengersMapProps> | null {

@@ -53,8 +53,8 @@ export function shouldEmitHeading(last: number | null, next: number, minDeltaDeg
 }
 
 /** Geographic bearing in degrees clockwise from North (`[0, 360)`), or `null` if points are too close. */
-export function bearingDegrees(from: LatLng, to: LatLng): number | null {
-  if (distanceMeters(from, to) < MIN_BEARING_METERS) return null;
+export function bearingDegrees(from: LatLng, to: LatLng, minMeters = MIN_BEARING_METERS): number | null {
+  if (distanceMeters(from, to) < minMeters) return null;
   const lat1 = from.lat * RAD;
   const lat2 = to.lat * RAD;
   const dLng = (to.lng - from.lng) * RAD;

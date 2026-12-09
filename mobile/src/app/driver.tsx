@@ -90,14 +90,22 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const deviceHeading = useDeviceHeading(isPickupTrip);
   const localDriverPosition = useLocalDriverPosition();
   const [remoteDriverPosition, setRemoteDriverPosition] = useState<LocalDriverPosition | null>(null);
+  const [routePose, setRoutePose] = useState<{ position: { lat: number; lng: number } | null; heading: number | null }>({
+    position: null,
+    heading: null,
+  });
   // Prefer local device GPS; fall back to remote driver-position (e.g. simulate-pickup while browser GPS is blocked).
   const driverPosition = localDriverPosition ?? remoteDriverPosition;
-  const driverHeading = deviceHeading ?? driverPosition?.heading ?? null;
+  const fallbackDriverHeading = deviceHeading ?? driverPosition?.heading ?? null;
+  // Prefer the active road direction from the route polyline; fall back to compass/GPS heading when off-route.
+  const driverHeading = routePose.heading ?? fallbackDriverHeading;
+  // Relay the road-snapped position to passengers when on-route (only while local GPS is active; auto-pickup stays on raw GPS).
+  const relayedDriverPosition = localDriverPosition ? (routePose.position ?? localDriverPosition) : null;
   const passengerLocations = usePassengerLocations(
     session.token,
     state?.activeTrip?.id ?? null,
     isPickupTrip,
-    localDriverPosition,
+    relayedDriverPosition,
     setRemoteDriverPosition,
     driverHeading,
   );
@@ -125,7 +133,7 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
     return markers;
   }, [activeTrip, passengerLocations]);
 
-  // Automatically confirm each waiting passenger when the driver gets within 10 meters.
+  // Automatically confirm each waiting passenger when the driver gets within 3 meters.
   useEffect(() => {
     if (!activeTrip || activeTrip.route.kind !== 'pickup') {
       autoConfirmInFlightRef.current.clear();
@@ -399,7 +407,8 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
         <StatusBar style="dark" />
         <PassengersMap
           driverPosition={driverPosition}
-          driverHeading={driverHeading}
+          driverHeading={fallbackDriverHeading}
+          onRoutePoseChange={setRoutePose}
           passengers={waitingMarkers}
           height="fill"
           fullBleed
@@ -420,14 +429,23 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
                   {error}
                 </Text>
               )}
-              {tracking === 'denied' && (
+              {(tracking.mode === 'denied' || tracking.issue !== null) && (
                 <View style={styles.mapLocationAlert} accessibilityRole="alert">
                   <Text style={styles.mapLocationAlertText}>
-                    Activa la ubicación para ver el mapa y confirmar paradas automáticamente.
+                    {tracking.hint ?? 'Activa la ubicación para ver el mapa y confirmar paradas automáticamente.'}
                   </Text>
+                  {(tracking.mode === 'denied' || tracking.issue === 'signal-lost') && (
+                    <Pressable
+                      onPress={tracking.retry}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.retryBtn, pressed && styles.retryBtnPressed]}
+                    >
+                      <Text style={styles.retryBtnLabel}>Reintentar</Text>
+                    </Pressable>
+                  )}
                 </View>
               )}
-              {tracking === 'foreground' && (
+              {tracking.mode === 'foreground' && tracking.issue === null && (
                 <Text style={styles.mapNoticeCard}>Tu ubicación solo se comparte mientras la app está abierta.</Text>
               )}
             </>
@@ -570,6 +588,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.dark,
     lineHeight: 18,
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: colors.dark,
+  },
+  retryBtnPressed: { opacity: 0.8 },
+  retryBtnLabel: {
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    color: colors.white,
   },
   mapNoticeCard: {
     fontFamily: fonts.regular,

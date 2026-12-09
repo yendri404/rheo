@@ -1,91 +1,227 @@
 import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
-import { publishLocalDriverPosition } from './driver-position-store';
-import { GPS_INTERVAL_MS, HEARTBEAT_MS, shouldReport, shouldStopTracking, toPositionReport, type SentReport } from './position-report';
+import { isDriverWsConnected, publishLocalDriverPosition } from './driver-position-store';
+import {
+  canSendHeartbeat,
+  HEARTBEAT_MS,
+  isCoarseAccuracy,
+  isFreshFix,
+  isValidCoordinate,
+  shouldReport,
+  shouldStopTracking,
+  toPositionReport,
+  type SentReport,
+} from './position-report';
+import {
+  acquireScreenWakeLock,
+  detectWebLocationEnvironment,
+  queryGeolocationPermission,
+  recoveryHintForIssue,
+  type LocationIssue,
+  type WakeLockHandle,
+} from './web-geolocation';
 
 /** Web build: browsers cannot track in the background, so the driver is shared only while the tab is open. */
 export type TrackingMode = 'background' | 'foreground' | 'denied';
+export type TrackingState = { mode: TrackingMode | null; issue: LocationIssue; hint: string | null };
+
+type StateListener = (state: TrackingState) => void;
+
+const HIGH_ACCURACY_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 1_000, timeout: 25_000 };
+const LOW_ACCURACY_OPTIONS: PositionOptions = { enableHighAccuracy: false, maximumAge: 10_000, timeout: 20_000 };
 
 let watchId: number | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 let onVisible: (() => void) | null = null;
+let onPageShow: ((event: PageTransitionEvent) => void) | null = null;
+let wakeLock: WakeLockHandle | null = null;
 let latest: GeolocationCoordinates | null = null;
+let lastFixAt: number | null = null;
 let lastSent: SentReport | null = null;
+// Monotonic counter: a 409/401 from an earlier trip or watch restart must never stop a newer one.
+let generation = 0;
 
-/** Sends the latest fix when `shouldReport` says so. Called on every fix and by the parked-driver heartbeat. */
-function maybeSend(): void {
-  if (!latest) return;
+let trackingState: TrackingState = { mode: null, issue: null, hint: null };
+const stateListeners = new Set<StateListener>();
+
+function emitState(next: TrackingState): void {
+  if (trackingState.mode === next.mode && trackingState.issue === next.issue && trackingState.hint === next.hint) {
+    return;
+  }
+  trackingState = next;
+  for (const listener of stateListeners) listener(next);
+}
+
+export function subscribeDriverTracking(listener: StateListener): () => void {
+  listener(trackingState);
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
+
+function clearRuntimeResources(): void {
+  if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+    navigator.geolocation.clearWatch(watchId);
+  }
+  if (heartbeat !== null) clearInterval(heartbeat);
+  if (onVisible && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+  if (onPageShow && typeof window !== 'undefined') window.removeEventListener('pageshow', onPageShow);
+  wakeLock?.release();
+  watchId = null;
+  heartbeat = null;
+  onVisible = null;
+  onPageShow = null;
+  wakeLock = null;
+}
+
+/**
+ * HTTP fallback sender: only fires when `/ws/location` is NOT open (WS-primary transport on web).
+ * Stops sending heartbeats once GPS has been silent past `HEARTBEAT_EXPIRE_MS`.
+ */
+function maybeSendHttpFallback(runGeneration: number): void {
   const now = Date.now();
+  if (lastFixAt !== null && !canSendHeartbeat(lastFixAt, now)) {
+    emitState({
+      mode: 'foreground',
+      issue: 'signal-lost',
+      hint: recoveryHintForIssue('signal-lost', 'driver'),
+    });
+    return;
+  }
+  if (!latest || isDriverWsConnected()) return;
   const next = { lat: latest.latitude, lng: latest.longitude };
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };
-  void sendPosition(latest);
+  void sendPosition(latest, runGeneration);
 }
 
 export async function startDriverTracking(): Promise<TrackingMode> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) return 'denied';
-  if (watchId !== null) return 'foreground';
+  const env = detectWebLocationEnvironment();
+  if (!env.secureContext) {
+    const issue: LocationIssue = 'insecure';
+    emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+    return 'denied';
+  }
+  if (!env.supported) {
+    const issue: LocationIssue = 'unsupported';
+    emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+    return 'denied';
+  }
+
+  // Tear down any previous watch/listeners cleanly before starting a fresh generation.
+  clearRuntimeResources();
+  generation += 1;
+  const runGeneration = generation;
   latest = null;
+  lastFixAt = null;
   lastSent = null;
-  const onPosition = ({ coords }: GeolocationPosition) => {
-    latest = coords;
-    publishLocalDriverPosition(toPositionReport(coords));
-    maybeSend();
+
+  const permission = await queryGeolocationPermission();
+  if (generation !== runGeneration) return trackingState.mode ?? 'denied';
+  if (permission === 'denied') {
+    const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
+    emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+    return 'denied';
+  }
+
+  emitState({ mode: 'foreground', issue: null, hint: null });
+
+  const refreshWakeLock = () => {
+    wakeLock?.release();
+    void acquireScreenWakeLock().then((handle) => {
+      if (generation !== runGeneration) {
+        handle.release();
+        return;
+      }
+      wakeLock = handle;
+    });
   };
+  refreshWakeLock();
+
+  const onPosition = (position: GeolocationPosition) => {
+    if (generation !== runGeneration) return;
+    const { coords } = position;
+    const now = Date.now();
+    if (!isValidCoordinate(coords.latitude, coords.longitude)) return;
+    if (!isFreshFix(position.timestamp, now)) return;
+
+    latest = coords;
+    lastFixAt = now;
+    const coarse = isCoarseAccuracy(coords.accuracy);
+    emitState({
+      mode: 'foreground',
+      issue: coarse ? 'approximate' : null,
+      hint: coarse ? recoveryHintForIssue('approximate', 'driver', env) : null,
+    });
+    publishLocalDriverPosition({ ...toPositionReport(coords), accuracy: coords.accuracy });
+    maybeSendHttpFallback(runGeneration);
+  };
+
   let fellBack = false;
   const startWatch = (highAccuracy: boolean) => {
+    if (generation !== runGeneration) return;
     if (watchId !== null) navigator.geolocation.clearWatch(watchId);
     watchId = navigator.geolocation.watchPosition(
       onPosition,
       (error) => {
-        if (highAccuracy && !fellBack && error.code !== error.PERMISSION_DENIED) {
+        if (generation !== runGeneration) return;
+        if (error.code === error.PERMISSION_DENIED) {
+          clearRuntimeResources();
+          publishLocalDriverPosition(null);
+          const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
+          emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+          return;
+        }
+        if (highAccuracy && !fellBack) {
           fellBack = true;
           startWatch(false);
         }
       },
-      { enableHighAccuracy: highAccuracy, maximumAge: GPS_INTERVAL_MS, timeout: 15_000 },
+      highAccuracy ? HIGH_ACCURACY_OPTIONS : LOW_ACCURACY_OPTIONS,
     );
   };
+
+  // Single watch avoids double permission prompts and race conditions on iOS Safari / PWAs.
   startWatch(true);
-  // Ask for an immediate fix too so passengers see the driver right away even while parked.
-  navigator.geolocation.getCurrentPosition(
-    onPosition,
-    () => {
-      navigator.geolocation.getCurrentPosition(onPosition, () => {}, { enableHighAccuracy: false, maximumAge: 30_000, timeout: 15_000 });
-    },
-    { enableHighAccuracy: true, maximumAge: GPS_INTERVAL_MS, timeout: 10_000 },
-  );
-  // Browsers only fire the watch when the position changes, so a parked driver needs a timer to keep reporting.
-  heartbeat = setInterval(maybeSend, HEARTBEAT_MS / 2);
-  // The tab stops reporting in the background. Back on screen, send the current position at once
-  // (a fresh fix, not the one from before) so passengers do not keep looking at the old spot.
-  onVisible = () => {
-    if (document.visibilityState !== 'visible') return;
+
+  // Monitors GPS freshness and sends HTTP fallback heartbeats when `/ws/location` is down.
+  heartbeat = setInterval(() => maybeSendHttpFallback(runGeneration), HEARTBEAT_MS / 2);
+
+  // Browsers pause or zombie `watchPosition` in the background/BFCache and drop Screen Wake Lock.
+  // Restart the watch (upgrading back to high accuracy) and re-acquire Wake Lock on return.
+  const handleResume = () => {
+    if (generation !== runGeneration) return;
     lastSent = null;
-    navigator.geolocation.getCurrentPosition(
-      onPosition,
-      () => maybeSend(),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
-    );
+    fellBack = false;
+    refreshWakeLock();
+    startWatch(true);
+  };
+
+  onVisible = () => {
+    if (document.visibilityState === 'visible') handleResume();
+  };
+  onPageShow = (event) => {
+    if (event.persisted) handleResume();
   };
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('pageshow', onPageShow);
+
   return 'foreground';
 }
 
 export async function stopDriverTracking(): Promise<void> {
+  generation += 1;
+  clearRuntimeResources();
+  latest = null;
+  lastFixAt = null;
+  lastSent = null;
   publishLocalDriverPosition(null);
-  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-  if (heartbeat !== null) clearInterval(heartbeat);
-  if (onVisible) document.removeEventListener('visibilitychange', onVisible);
-  watchId = null;
-  heartbeat = null;
-  onVisible = null;
+  emitState({ mode: null, issue: null, hint: null });
 }
 
-async function sendPosition(coords: GeolocationCoordinates): Promise<void> {
-  // A 409 for a report sent during the previous trip must not stop the watch of a new one.
-  const sentFrom = watchId;
-  const stopIfStillCurrent = () => (watchId === sentFrom ? stopDriverTracking() : undefined);
+async function sendPosition(coords: GeolocationCoordinates, sentDuring: number): Promise<void> {
+  const stopIfStillCurrent = () => (generation === sentDuring ? stopDriverTracking() : undefined);
   const token = await readStoredToken().catch(() => null);
   if (!token) return stopIfStillCurrent();
   try {
@@ -93,6 +229,6 @@ async function sendPosition(coords: GeolocationCoordinates): Promise<void> {
   } catch (error) {
     if (error instanceof ApiError && shouldStopTracking(error.status)) await stopIfStillCurrent();
     // A report that did not get through (no signal, timeout) is retried with the next fix instead of waiting for the heartbeat.
-    else lastSent = null;
+    else if (generation === sentDuring) lastSent = null;
   }
 }

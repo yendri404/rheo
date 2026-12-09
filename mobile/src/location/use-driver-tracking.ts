@@ -1,29 +1,48 @@
-import { useEffect, useState } from 'react';
-import { startDriverTracking, stopDriverTracking, type TrackingMode } from './driver-tracking';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  startDriverTracking,
+  stopDriverTracking,
+  subscribeDriverTracking,
+  type TrackingState,
+} from './driver-tracking';
+
+export type DriverTrackingResult = TrackingState & { retry: () => void };
+
+const IDLE: TrackingState = { mode: null, issue: null, hint: null };
 
 /**
  * Shares the driver's GPS only while `tripOpen`. Closing the trip or leaving the driver screen
- * (sign-out) stops it; locking the phone does not. Returns null while no trip is open.
+ * (sign-out) stops it; locking the phone does not (on native). Subscribes to live status changes
+ * so async web permission denials, approximate fixes, and GPS signal loss surface in the UI.
  */
-export function useDriverTracking(tripOpen: boolean): TrackingMode | null {
-  const [mode, setMode] = useState<TrackingMode | null>(null);
+export function useDriverTracking(tripOpen: boolean): DriverTrackingResult {
+  const [state, setState] = useState<TrackingState>(IDLE);
+  const [attempt, setAttempt] = useState(0);
+
+  const retry = useCallback(() => {
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!tripOpen) {
-      setMode(null);
+      setState(IDLE);
       // Also cleans up tracking left running by an earlier session whose trip already ended.
       stopDriverTracking().catch(() => {});
       return;
     }
     let cancelled = false;
-    startDriverTracking()
-      .then((next) => (cancelled ? undefined : setMode(next)))
-      .catch(() => (cancelled ? undefined : setMode('denied')));
+    const unsubscribe = subscribeDriverTracking((next) => {
+      if (!cancelled) setState(next);
+    });
+    startDriverTracking().catch(() => {
+      if (!cancelled) setState({ mode: 'denied', issue: 'denied', hint: null });
+    });
     return () => {
       cancelled = true;
+      unsubscribe();
       stopDriverTracking().catch(() => {});
     };
-  }, [tripOpen]);
+  }, [tripOpen, attempt]);
 
-  return mode;
+  return { ...state, retry };
 }

@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { wsUrl } from '../api/api-url';
-import type { LocalDriverPosition } from '../location/driver-position-store';
+import {
+  getLastLocalDriverFixAt,
+  setDriverWsConnected,
+  type LocalDriverPosition,
+} from '../location/driver-position-store';
 import { shouldEmitHeading } from '../location/heading';
+import { canSendHeartbeat, HEARTBEAT_MS } from '../location/position-report';
 import type { LatLng } from '../map/proximity';
 
 export type PassengerLocation = LatLng & { heading: number | null };
@@ -11,9 +16,9 @@ export type PassengerLocationMap = Record<string, PassengerLocation>;
 const MAX_BACKOFF_MS = 15_000;
 /** Brief delay after sending `auth` so the server finishes authenticating before receiving a position frame. */
 const AUTH_SETTLE_MS = 350;
-/** Minimum interval between heading-only WS updates (1 s for the driver). */
-const HEADING_SEND_INTERVAL_MS = 1_000;
-const HEADING_SEND_MIN_DELTA = 8;
+/** Minimum interval between heading-only WS updates (~0.55 s for the driver, just above the server's 500 ms limit). */
+const HEADING_SEND_INTERVAL_MS = 550;
+const HEADING_SEND_MIN_DELTA = 5;
 
 /**
  * Live positions of waiting passengers on the driver's active trip from /ws/location, and also
@@ -36,6 +41,7 @@ export function usePassengerLocations(
   const driverHeadingRef = useRef<number | null>(driverHeading);
   driverHeadingRef.current = driverHeading;
   const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
+  const lastSentPositionAtRef = useRef<number>(0);
   const headingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onRemoteDriverPositionRef = useRef(onRemoteDriverPosition);
   onRemoteDriverPositionRef.current = onRemoteDriverPosition;
@@ -46,6 +52,7 @@ export function usePassengerLocations(
       onRemoteDriverPositionRef.current?.(null);
       socketRef.current = null;
       readyRef.current = false;
+      setDriverWsConnected(false);
       return;
     }
     setLocations({});
@@ -58,7 +65,9 @@ export function usePassengerLocations(
 
     function sendDriverPosition(target: WebSocket, pos: LatLng | null, heading: number | null) {
       if (!pos || target.readyState !== WebSocket.OPEN) return;
-      lastSentHeadingRef.current = { heading, at: Date.now() };
+      const now = Date.now();
+      lastSentHeadingRef.current = { heading, at: now };
+      lastSentPositionAtRef.current = now;
       target.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading }));
     }
 
@@ -67,12 +76,14 @@ export function usePassengerLocations(
       socket = current;
       socketRef.current = current;
       readyRef.current = false;
+      setDriverWsConnected(false);
       current.onopen = () => {
         current.send(JSON.stringify({ type: 'auth', token }));
         clearTimeout(authTimer);
         authTimer = setTimeout(() => {
           if (disposed || socketRef.current !== current) return;
           readyRef.current = true;
+          setDriverWsConnected(true);
           sendDriverPosition(current, driverPositionRef.current, driverHeadingRef.current);
         }, AUTH_SETTLE_MS);
       };
@@ -100,6 +111,7 @@ export function usePassengerLocations(
       current.onclose = (event) => {
         if (disposed || socket !== current || event.code === 4401) return;
         readyRef.current = false;
+        setDriverWsConnected(false);
         retry = setTimeout(connect, Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt++));
       };
     }
@@ -113,9 +125,22 @@ export function usePassengerLocations(
       const previous = socket;
       socket = null;
       readyRef.current = false;
+      setDriverWsConnected(false);
       previous?.close();
       connect();
     }
+
+    // Parked-driver WS heartbeat: keeps passengers from seeing "outdated" at long traffic lights
+    // without colliding with HTTP fallback, and stops automatically once GPS goes silent.
+    const heartbeat = setInterval(() => {
+      const current = socketRef.current;
+      const pos = driverPositionRef.current;
+      if (!current || !readyRef.current || current.readyState !== WebSocket.OPEN || !pos) return;
+      const now = Date.now();
+      if (now - lastSentPositionAtRef.current < HEARTBEAT_MS) return;
+      if (!canSendHeartbeat(getLastLocalDriverFixAt(), now)) return;
+      sendDriverPosition(current, pos, driverHeadingRef.current);
+    }, HEARTBEAT_MS / 2);
 
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') reconnect();
@@ -125,9 +150,11 @@ export function usePassengerLocations(
       disposed = true;
       clearTimeout(retry);
       clearTimeout(authTimer);
+      clearInterval(heartbeat);
       subscription.remove();
       socketRef.current = null;
       readyRef.current = false;
+      setDriverWsConnected(false);
       socket?.close();
     };
   }, [token, tripId, enabled]);
@@ -138,7 +165,9 @@ export function usePassengerLocations(
     clearTimeout(headingTimerRef.current);
     headingTimerRef.current = undefined;
     const heading = driverHeadingRef.current;
-    lastSentHeadingRef.current = { heading, at: Date.now() };
+    const now = Date.now();
+    lastSentHeadingRef.current = { heading, at: now };
+    lastSentPositionAtRef.current = now;
     socket.send(JSON.stringify({ type: 'position', lat: driverPosition.lat, lng: driverPosition.lng, heading }));
   }, [enabled, driverPosition]);
 
@@ -157,7 +186,9 @@ export function usePassengerLocations(
         return;
       }
       if (!shouldEmitHeading(lastSentHeadingRef.current.heading, latestHeading, HEADING_SEND_MIN_DELTA)) return;
-      lastSentHeadingRef.current = { heading: latestHeading, at: Date.now() };
+      const now = Date.now();
+      lastSentHeadingRef.current = { heading: latestHeading, at: now };
+      lastSentPositionAtRef.current = now;
       socket.send(JSON.stringify({ type: 'position', lat: pos.lat, lng: pos.lng, heading: latestHeading }));
     };
 

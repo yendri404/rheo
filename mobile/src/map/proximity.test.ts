@@ -6,6 +6,7 @@ import {
   FAR_METERS,
   formatDistance,
   INITIAL_PROXIMITY,
+  MAX_AUTO_PICKUP_ACCURACY_METERS,
   NEAR_METERS,
   nearestPassenger,
   nextProximity,
@@ -71,6 +72,7 @@ describe('nextProximity', () => {
 
 describe('passengersToAutoConfirm', () => {
   it('picks unconfirmed passengers within 10 m and skips confirmed, far, unknown, or in-flight ones', () => {
+    assert.equal(AUTO_PICKUP_METERS, 10);
     const passengers = [
       { userId: 'near-1', confirmed: false },
       { userId: 'near-confirmed', confirmed: true },
@@ -79,13 +81,29 @@ describe('passengersToAutoConfirm', () => {
       { userId: 'unknown', confirmed: false },
     ];
     const locations = {
-      'near-1': north(caracas, AUTO_PICKUP_METERS - 2),
+      'near-1': north(caracas, AUTO_PICKUP_METERS - 1),
       'near-confirmed': north(caracas, 1),
-      'near-inflight': north(caracas, 3),
+      'near-inflight': north(caracas, 2),
       far: north(caracas, AUTO_PICKUP_METERS + 5),
     };
     const inFlight = new Set(['near-inflight']);
     assert.deepEqual(passengersToAutoConfirm(caracas, passengers, locations, inFlight), ['near-1']);
+  });
+
+  it('skips auto-confirm when driver or passenger accuracy is too coarse (e.g. Approximate Location)', () => {
+    const passengers = [
+      { userId: 'precise', confirmed: false },
+      { userId: 'coarse', confirmed: false },
+    ];
+    const locations = {
+      precise: { ...caracas, accuracy: 10 },
+      coarse: { ...caracas, accuracy: MAX_AUTO_PICKUP_ACCURACY_METERS + 50 },
+    };
+    assert.deepEqual(passengersToAutoConfirm({ ...caracas, accuracy: 8 }, passengers, locations, new Set()), ['precise']);
+    assert.deepEqual(
+      passengersToAutoConfirm({ ...caracas, accuracy: 500 }, passengers, locations, new Set()),
+      [],
+    );
   });
 
   it('returns nothing when driver position is unknown', () => {

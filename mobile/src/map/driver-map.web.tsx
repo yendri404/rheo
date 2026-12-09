@@ -42,7 +42,7 @@ const FIT_PADDING = { top: 64, bottom: 84, left: 44, right: 44 };
 if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href);
 
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
-const GLIDE_MS = 1_800;
+const GLIDE_MS = 1_000;
 
 const SELF_SOURCE_ID = 'self-source';
 const SELF_LAYER_ID = 'self-icon';
@@ -76,7 +76,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
   staleRef.current = stale;
   const shownRef = useRef<LatLng | null>(null);
   const [targetDriverHeading, setTargetDriverHeading] = useState<number>(0);
-  const smoothDriverHeading = useSmoothedAngle(targetDriverHeading, 450, prefersReducedMotion()) ?? 0;
+  const smoothDriverHeading = useSmoothedAngle(targetDriverHeading, 250, prefersReducedMotion()) ?? 0;
   const driverHeadingRef = useRef<number>(smoothDriverHeading);
   driverHeadingRef.current = smoothDriverHeading;
   const frameRef = useRef<number | null>(null);

@@ -8,6 +8,11 @@ export const NEAR_METERS = 200;
 export const FAR_METERS = 250;
 /** Distance at which the driver automatically confirms a waiting passenger as picked up. */
 export const AUTO_PICKUP_METERS = 10;
+/**
+ * Maximum acceptable GPS accuracy radius (meters) for auto-pickup. Prevents Approximate Location
+ * (iOS 14+ / Android 12+) or shared Wi-Fi/cell-tower fixes from falsely confirming a distant passenger.
+ */
+export const MAX_AUTO_PICKUP_ACCURACY_METERS = 25;
 
 const EARTH_RADIUS_METERS = 6_371_008.8;
 
@@ -37,23 +42,31 @@ export function nextProximity(state: ProximityState, distance: number | null): {
   return { state: next.near === state.near && next.notified === state.notified ? state : next, notify };
 }
 
+export type PositionedPoint = LatLng & { accuracy?: number | null };
+
+function hasUsableAutoPickupAccuracy(point: PositionedPoint): boolean {
+  if (point.accuracy === undefined || point.accuracy === null) return true;
+  return Number.isFinite(point.accuracy) && point.accuracy > 0 && point.accuracy <= MAX_AUTO_PICKUP_ACCURACY_METERS;
+}
+
 /**
  * Returns the userIds of unconfirmed passengers who have a known GPS position within
  * `thresholdMeters` of the driver and are not already being confirmed.
+ * Skips auto-confirmation when either fix reports coarse accuracy (> MAX_AUTO_PICKUP_ACCURACY_METERS).
  */
 export function passengersToAutoConfirm(
-  driver: LatLng | null,
+  driver: PositionedPoint | null,
   passengers: ReadonlyArray<{ userId: string; confirmed: boolean }>,
-  locations: Readonly<Record<string, LatLng | undefined>>,
+  locations: Readonly<Record<string, PositionedPoint | undefined>>,
   inFlight: ReadonlySet<string>,
   thresholdMeters = AUTO_PICKUP_METERS,
 ): string[] {
-  if (!driver) return [];
+  if (!driver || !hasUsableAutoPickupAccuracy(driver)) return [];
   const due: string[] = [];
   for (const passenger of passengers) {
     if (passenger.confirmed || inFlight.has(passenger.userId)) continue;
     const position = locations[passenger.userId];
-    if (!position) continue;
+    if (!position || !hasUsableAutoPickupAccuracy(position)) continue;
     if (distanceMeters(driver, position) <= thresholdMeters) due.push(passenger.userId);
   }
   return due;

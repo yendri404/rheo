@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatDuration, shouldRefreshRoute, trimRouteToDriver, type LastRouteSnapshot } from './driving-route.ts';
+import {
+  formatDuration,
+  routeBearingAtPosition,
+  shouldRefreshRoute,
+  snapPositionToRoute,
+  trimRouteToDriver,
+  type LastRouteSnapshot,
+} from './driving-route.ts';
 
 const ORIGIN = { lat: 10.5061, lng: -66.9146 };
 const DEST = { userId: 'u1', lat: 10.512, lng: -66.908 };
@@ -74,5 +81,68 @@ describe('trimRouteToDriver', () => {
     assert.equal(trimmed.coordinates.length, 2);
     assert.ok(trimmed.distanceMeters > 450 && trimmed.distanceMeters < 550);
     assert.ok(trimmed.durationSeconds >= 50 && trimmed.durationSeconds <= 70);
+  });
+});
+
+describe('routeBearingAtPosition', () => {
+  const lRoute = {
+    distanceMeters: 600,
+    durationSeconds: 60,
+    coordinates: [
+      [-66.9146, 10.5061],
+      [-66.9116, 10.5061], // east (~328 m)
+      [-66.9116, 10.5091], // north (~334 m)
+    ] as [number, number][],
+  };
+
+  it('returns the road bearing along the current segment (east ~90°, then north ~0°)', () => {
+    const eastBearing = routeBearingAtPosition(lRoute, { lat: 10.5061, lng: -66.9135 });
+    assert.ok(eastBearing !== null && Math.abs(eastBearing - 90) < 1, `expected ~90, got ${eastBearing}`);
+
+    const northBearing = routeBearingAtPosition(lRoute, { lat: 10.5075, lng: -66.9116 });
+    assert.ok(
+      northBearing !== null && (northBearing < 1 || northBearing > 359),
+      `expected ~0, got ${northBearing}`,
+    );
+  });
+
+  it('returns null when there is no route or the driver is too far off-route', () => {
+    assert.equal(routeBearingAtPosition(null, { lat: 10.5061, lng: -66.9135 }), null);
+    // ~110 m north of the eastbound segment -> off-route
+    assert.equal(routeBearingAtPosition(lRoute, { lat: 10.5071, lng: -66.9135 }), null);
+  });
+
+  it('keeps the final segment direction when the driver reaches the route end', () => {
+    const endBearing = routeBearingAtPosition(lRoute, { lat: 10.5091, lng: -66.9116 });
+    assert.ok(
+      endBearing !== null && (endBearing < 1 || endBearing > 359),
+      `expected ~0 at route end, got ${endBearing}`,
+    );
+  });
+});
+
+describe('snapPositionToRoute', () => {
+  const eastRoute = {
+    distanceMeters: 330,
+    durationSeconds: 30,
+    coordinates: [
+      [-66.9146, 10.5061],
+      [-66.9116, 10.5061],
+    ] as [number, number][],
+  };
+
+  it('snaps a slightly drifted GPS fix onto the road segment', () => {
+    // ~11 m north of the eastbound road
+    const drifted = { lat: 10.5062, lng: -66.9135 };
+    const snapped = snapPositionToRoute(eastRoute, drifted);
+    assert.ok(snapped !== null);
+    assert.ok(Math.abs(snapped.lat - 10.5061) < 1e-6);
+    assert.ok(Math.abs(snapped.lng - -66.9135) < 1e-6);
+  });
+
+  it('returns null when there is no route or the driver is too far off-route', () => {
+    assert.equal(snapPositionToRoute(null, { lat: 10.5061, lng: -66.9135 }), null);
+    // ~55 m north of the road (> 30 m snap threshold)
+    assert.equal(snapPositionToRoute(eastRoute, { lat: 10.5066, lng: -66.9135 }), null);
   });
 });

@@ -21,7 +21,7 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
 const FIT_PADDING = { top: 64, bottom: 56, left: 44, right: 44 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
-const GLIDE_MS = 1_800;
+const GLIDE_MS = 1_000;
 const CARACAS: [number, number] = [-66.9146, 10.5061];
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -55,7 +55,7 @@ export function NativeDriverMap({
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
   const [driverHeading, setDriverHeading] = useState<number>(0);
-  const smoothDriverHeading = useSmoothedAngle(driverHeading, 450, reduceMotion) ?? 0;
+  const smoothDriverHeading = useSmoothedAngle(driverHeading, 250, reduceMotion) ?? 0;
   const frameRef = useRef<number | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);

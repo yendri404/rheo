@@ -184,16 +184,26 @@ function PassengerScreen() {
               height="fill"
             />
           </Animated.View>
-          {!ownLocation.position && (
+          {(!ownLocation.position || ownLocation.issue !== null) && (
             <View
               style={styles.locationBanner}
-              accessibilityRole={ownLocation.denied ? 'alert' : undefined}
+              accessibilityRole={ownLocation.denied || ownLocation.issue !== null ? 'alert' : undefined}
             >
               <Text style={styles.locationBannerText}>
-                {ownLocation.denied
-                  ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
-                  : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)'}
+                {ownLocation.hint ??
+                  (ownLocation.denied
+                    ? 'Activa tu ubicación para saber cuándo está cerca el chofer.'
+                    : 'Buscando tu ubicación… (si el navegador lo pregunta, permite el acceso)')}
               </Text>
+              {(ownLocation.denied || ownLocation.issue === 'signal-lost') && (
+                <Pressable
+                  onPress={ownLocation.retry}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.retryBtn, pressed && styles.retryBtnPressed]}
+                >
+                  <Text style={styles.retryBtnLabel}>Reintentar</Text>
+                </Pressable>
+              )}
             </View>
           )}
           {error && (
@@ -263,6 +273,20 @@ const styles = StyleSheet.create({
     color: colors.dark,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  retryBtn: {
+    alignSelf: 'center',
+    marginTop: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: colors.dark,
+  },
+  retryBtnPressed: { opacity: 0.8 },
+  retryBtnLabel: {
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    color: colors.white,
   },
   cancel: {
     alignSelf: 'center',

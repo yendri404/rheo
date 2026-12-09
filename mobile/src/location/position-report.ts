@@ -24,16 +24,46 @@ export function shouldStopTracking(status: number): boolean {
  * How often the phone asks the OS for a GPS fix while a trip is open. The OS delivers one this
  * often even when the vehicle is not moving; `shouldReport` decides which ones are sent.
  */
-export const GPS_INTERVAL_MS = 5_000;
+export const GPS_INTERVAL_MS = 1_500;
 /** Never report faster than this. Below GPS_INTERVAL_MS on purpose: a fix that arrives a little early must not be dropped. */
-export const MIN_REPORT_INTERVAL_MS = 3_000;
+export const MIN_REPORT_INTERVAL_MS = 1_200;
 /** A fix this far from the last report counts as movement (below it, it is GPS jitter). */
-export const MOVED_METERS = 10;
+export const MOVED_METERS = 5;
 /**
  * A parked driver still reports this often. Without it passengers cannot tell "stopped at a
  * traffic light" from "the driver's phone lost connection", and the map called it outdated.
  */
 export const HEARTBEAT_MS = 10_000;
+/** Stop re-sending parked heartbeats if the browser has not delivered a fresh GPS fix in this long. */
+export const HEARTBEAT_EXPIRE_MS = 25_000;
+/** Ignore OS-cached fixes older than this when they arrive from `watchPosition` / `getCurrentPosition`. */
+export const MAX_FIX_AGE_MS = 30_000;
+/** Accuracy above this indicates Approximate Location (iOS 14+ / Android 12+) or coarse IP/Wi-Fi fallback. */
+export const COARSE_ACCURACY_METERS = 150;
+
+/** Rejects NaN, out-of-range values, and Null Island (0, 0) emitted by buggy WebViews / mock providers. */
+export function isValidCoordinate(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}
+
+/** True unless `timestamp` is a valid epoch ms that is older than `MAX_FIX_AGE_MS`. */
+export function isFreshFix(timestamp: number | null | undefined, now: number): boolean {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return true;
+  return now - timestamp <= MAX_FIX_AGE_MS;
+}
+
+/** True when the reported accuracy radius is too coarse for precise map pickup tracking. */
+export function isCoarseAccuracy(accuracy: number | null | undefined): boolean {
+  return typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > COARSE_ACCURACY_METERS;
+}
+
+/** True when the latest GPS fix is still recent enough to justify a parked-driver heartbeat. */
+export function canSendHeartbeat(lastFixAt: number | null, now: number): boolean {
+  return lastFixAt !== null && now - lastFixAt <= HEARTBEAT_EXPIRE_MS;
+}
 
 export type SentReport = LatLng & { at: number };
 
