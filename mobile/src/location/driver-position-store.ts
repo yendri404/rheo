@@ -22,6 +22,11 @@ export function getLastLocalDriverFixAt(): number | null {
   return lastFixAt;
 }
 
+/** Refreshes the last-fix timestamp when a stationary GPS probe confirms the device is still alive. */
+export function touchLocalDriverFixAt(at: number | null = Date.now()): void {
+  lastFixAt = at;
+}
+
 /** Tracks whether the driver's `/ws/location` socket is authenticated and open (WS-primary transport on web). */
 export function setDriverWsConnected(connected: boolean): void {
   wsConnected = connected;

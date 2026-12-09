@@ -1,6 +1,6 @@
 import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
-import { isDriverWsConnected, publishLocalDriverPosition } from './driver-position-store';
+import { isDriverWsConnected, publishLocalDriverPosition, touchLocalDriverFixAt } from './driver-position-store';
 import {
   canSendHeartbeat,
   HEARTBEAT_MS,
@@ -29,6 +29,11 @@ type StateListener = (state: TrackingState) => void;
 
 const HIGH_ACCURACY_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 1_000, timeout: 25_000 };
 const LOW_ACCURACY_OPTIONS: PositionOptions = { enableHighAccuracy: false, maximumAge: 10_000, timeout: 20_000 };
+/**
+ * Browsers (especially Firefox Android) keep `watchPosition` silent while stationary.
+ * After this much silence, actively probe `getCurrentPosition` before concluding GPS is lost.
+ */
+const GPS_PROBE_AFTER_MS = 18_000;
 
 let watchId: number | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -38,6 +43,8 @@ let wakeLock: WakeLockHandle | null = null;
 let latest: GeolocationCoordinates | null = null;
 let lastFixAt: number | null = null;
 let lastSent: SentReport | null = null;
+let probeInFlight = false;
+let gpsLost = false;
 // Monotonic counter: a 409/401 from an earlier trip or watch restart must never stop a newer one.
 let generation = 0;
 
@@ -77,18 +84,11 @@ function clearRuntimeResources(): void {
 
 /**
  * HTTP fallback sender: only fires when `/ws/location` is NOT open (WS-primary transport on web).
- * Stops sending heartbeats once GPS has been silent past `HEARTBEAT_EXPIRE_MS`.
+ * Stops sending heartbeats once GPS is confirmed lost or silent past `HEARTBEAT_EXPIRE_MS`.
  */
 function maybeSendHttpFallback(runGeneration: number): void {
   const now = Date.now();
-  if (lastFixAt !== null && !canSendHeartbeat(lastFixAt, now)) {
-    emitState({
-      mode: 'foreground',
-      issue: 'signal-lost',
-      hint: recoveryHintForIssue('signal-lost', 'driver'),
-    });
-    return;
-  }
+  if (gpsLost || !canSendHeartbeat(lastFixAt, now)) return;
   if (!latest || isDriverWsConnected()) return;
   const next = { lat: latest.latitude, lng: latest.longitude };
   if (!shouldReport(lastSent, next, now)) return;
@@ -116,6 +116,8 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   latest = null;
   lastFixAt = null;
   lastSent = null;
+  probeInFlight = false;
+  gpsLost = false;
 
   const permission = await queryGeolocationPermission();
   if (generation !== runGeneration) return trackingState.mode ?? 'denied';
@@ -139,15 +141,19 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   };
   refreshWakeLock();
 
-  const onPosition = (position: GeolocationPosition) => {
+  const onPosition = (position: GeolocationPosition, fromStationaryProbe = false) => {
     if (generation !== runGeneration) return;
     const { coords } = position;
     const now = Date.now();
     if (!isValidCoordinate(coords.latitude, coords.longitude)) return;
-    if (!isFreshFix(position.timestamp, now)) return;
+    // Stationary probes on Firefox Android may return the timestamp of when the device last moved;
+    // since the OS answered the probe without error, treat it as confirmation that GPS is alive.
+    if (!fromStationaryProbe && !isFreshFix(position.timestamp, now)) return;
 
     latest = coords;
     lastFixAt = now;
+    gpsLost = false;
+    touchLocalDriverFixAt(now);
     const coarse = isCoarseAccuracy(coords.accuracy);
     emitState({
       mode: 'foreground',
@@ -159,18 +165,22 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   };
 
   let fellBack = false;
+  const onPermissionDenied = () => {
+    clearRuntimeResources();
+    publishLocalDriverPosition(null);
+    const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
+    emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+  };
+
   const startWatch = (highAccuracy: boolean) => {
     if (generation !== runGeneration) return;
     if (watchId !== null) navigator.geolocation.clearWatch(watchId);
     watchId = navigator.geolocation.watchPosition(
-      onPosition,
+      (pos) => onPosition(pos, false),
       (error) => {
         if (generation !== runGeneration) return;
         if (error.code === error.PERMISSION_DENIED) {
-          clearRuntimeResources();
-          publishLocalDriverPosition(null);
-          const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
-          emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
+          onPermissionDenied();
           return;
         }
         if (highAccuracy && !fellBack) {
@@ -182,11 +192,59 @@ export async function startDriverTracking(): Promise<TrackingMode> {
     );
   };
 
+  const probeGps = () => {
+    if (generation !== runGeneration || probeInFlight) return;
+    probeInFlight = true;
+    const runProbe = (highAccuracy: boolean) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          probeInFlight = false;
+          onPosition(pos, true);
+        },
+        (error) => {
+          if (generation !== runGeneration) {
+            probeInFlight = false;
+            return;
+          }
+          if (error.code === error.PERMISSION_DENIED) {
+            probeInFlight = false;
+            onPermissionDenied();
+            return;
+          }
+          if (highAccuracy) {
+            runProbe(false);
+            return;
+          }
+          probeInFlight = false;
+          gpsLost = true;
+          touchLocalDriverFixAt(null);
+          emitState({
+            mode: 'foreground',
+            issue: 'signal-lost',
+            hint: recoveryHintForIssue('signal-lost', 'driver', env),
+          });
+        },
+        highAccuracy
+          ? { enableHighAccuracy: true, maximumAge: 5_000, timeout: 12_000 }
+          : { enableHighAccuracy: false, maximumAge: 15_000, timeout: 8_000 },
+      );
+    };
+    runProbe(!fellBack);
+  };
+
   // Single watch avoids double permission prompts and race conditions on iOS Safari / PWAs.
   startWatch(true);
 
-  // Monitors GPS freshness and sends HTTP fallback heartbeats when `/ws/location` is down.
-  heartbeat = setInterval(() => maybeSendHttpFallback(runGeneration), HEARTBEAT_MS / 2);
+  // Monitors GPS freshness (probing when stationary so quiet watchers don't false-alarm)
+  // and sends HTTP fallback heartbeats when `/ws/location` is down.
+  heartbeat = setInterval(() => {
+    if (generation !== runGeneration) return;
+    const now = Date.now();
+    if (lastFixAt !== null && now - lastFixAt >= GPS_PROBE_AFTER_MS) {
+      probeGps();
+    }
+    maybeSendHttpFallback(runGeneration);
+  }, HEARTBEAT_MS / 2);
 
   // Browsers pause or zombie `watchPosition` in the background/BFCache and drop Screen Wake Lock.
   // Restart the watch (upgrading back to high accuracy) and re-acquire Wake Lock on return.
@@ -216,6 +274,8 @@ export async function stopDriverTracking(): Promise<void> {
   latest = null;
   lastFixAt = null;
   lastSent = null;
+  probeInFlight = false;
+  gpsLost = false;
   publishLocalDriverPosition(null);
   emitState({ mode: null, issue: null, hint: null });
 }

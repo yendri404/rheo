@@ -34,10 +34,13 @@ export const MOVED_METERS = 5;
  * traffic light" from "the driver's phone lost connection", and the map called it outdated.
  */
 export const HEARTBEAT_MS = 10_000;
-/** Stop re-sending parked heartbeats if the browser has not delivered a fresh GPS fix in this long. */
-export const HEARTBEAT_EXPIRE_MS = 25_000;
+/**
+ * Stop re-sending parked heartbeats if neither `watchPosition` nor an active GPS probe has
+ * confirmed a fix in this long (wide enough for stationary probes + low-accuracy fallback).
+ */
+export const HEARTBEAT_EXPIRE_MS = 45_000;
 /** Ignore OS-cached fixes older than this when they arrive from `watchPosition` / `getCurrentPosition`. */
-export const MAX_FIX_AGE_MS = 30_000;
+export const MAX_FIX_AGE_MS = 60_000;
 /** Accuracy above this indicates Approximate Location (iOS 14+ / Android 12+) or coarse IP/Wi-Fi fallback. */
 export const COARSE_ACCURACY_METERS = 150;
 
