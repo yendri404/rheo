@@ -233,6 +233,13 @@ function PassengerScreen() {
               )}
             </View>
           )}
+          {ownLocation.debug && (
+            <View style={styles.debugBanner}>
+              <Text selectable style={styles.debugBannerText}>
+                {ownLocation.debug}
+              </Text>
+            </View>
+          )}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
               {error}
@@ -261,6 +268,13 @@ function PassengerScreen() {
             >
               <Text style={styles.cancelLabel}>Activar avisos de ruta</Text>
             </Pressable>
+          )}
+          {ownLocation.debug && (
+            <View style={styles.debugBanner}>
+              <Text selectable style={styles.debugBannerText}>
+                {ownLocation.debug}
+              </Text>
+            </View>
           )}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
@@ -329,6 +343,19 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 12,
     color: colors.white,
+  },
+  debugBanner: {
+    backgroundColor: 'rgba(18, 28, 30, 0.92)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 6,
+  },
+  debugBannerText: {
+    fontFamily: 'monospace',
+    fontSize: 11,
+    color: '#A7F3D0',
+    lineHeight: 15,
   },
   cancel: {
     alignSelf: 'center',

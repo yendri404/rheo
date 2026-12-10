@@ -10,6 +10,8 @@ export type OwnLocation = {
   issue: LocationIssue;
   hint: string | null;
   retry: () => void;
+  /** Temporary diagnostics string for live Safari/PWA geolocation debugging. */
+  debug?: string | null;
 };
 
 /**

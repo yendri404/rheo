@@ -128,6 +128,12 @@ Once deployed, users can open the web app link on their phone and tap **Install 
 
 ---
 
+## Native iOS build (macOS + Xcode)
+
+For building and signing the native iOS app on a Mac (Simulator, physical iPhone, or `.ipa` archive), see [mobile/IOS_BUILD.md](mobile/IOS_BUILD.md).
+
+---
+
 ## Running tests
 
 ```bash
