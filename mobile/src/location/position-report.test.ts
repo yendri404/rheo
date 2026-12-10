@@ -82,11 +82,13 @@ describe('GPS fix validation & heartbeat expiration', () => {
     assert.equal(isValidCoordinate(10, -181), false);
   });
 
-  it('rejects stale OS-cached fixes older than MAX_FIX_AGE_MS', () => {
+  it('rejects stale OS-cached fixes older than MAX_FIX_AGE_MS and tolerates non-ms clocks', () => {
     assert.equal(isFreshFix(T0 - 5_000, T0), true);
     assert.equal(isFreshFix(T0 - MAX_FIX_AGE_MS, T0), true);
     assert.equal(isFreshFix(T0 - MAX_FIX_AGE_MS - 1, T0), false);
     assert.equal(isFreshFix(undefined, T0), true);
+    // Seconds-based or monotonic timestamps (< 1e12) must not be treated as stale epoch ms.
+    assert.equal(isFreshFix(1_733_800_000, T0), true);
   });
 
   it('detects coarse/approximate accuracy above COARSE_ACCURACY_METERS', () => {

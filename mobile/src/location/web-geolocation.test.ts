@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   acquireScreenWakeLock,
   detectWebLocationEnvironment,
+  observeGeolocationPermission,
   queryGeolocationPermission,
   recoveryHintForIssue,
 } from './web-geolocation.ts';
@@ -38,6 +39,19 @@ describe('detectWebLocationEnvironment', () => {
     );
   });
 
+  it('detects standalone PWA mode on iOS Safari', () => {
+    const pwa = detectWebLocationEnvironment(
+      { isSecureContext: true },
+      {
+        geolocation: {},
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+        standalone: true,
+      },
+    );
+    assert.equal(pwa.browser, 'ios-safari');
+    assert.equal(pwa.standalone, true);
+  });
+
   it('detects in-app WebViews like Instagram and Facebook', () => {
     const ig = detectWebLocationEnvironment(
       { isSecureContext: true },
@@ -57,6 +71,7 @@ describe('recoveryHintForIssue', () => {
       secureContext: false,
       supported: true,
       inAppBrowser: false,
+      standalone: false,
       browser: 'android-chrome',
     });
     assert.match(insecure ?? '', /HTTPS/);
@@ -65,9 +80,21 @@ describe('recoveryHintForIssue', () => {
       secureContext: true,
       supported: true,
       inAppBrowser: false,
+      standalone: false,
       browser: 'ios-safari',
     });
     assert.match(safariDenied ?? '', /Safari/);
+    assert.match(safariDenied ?? '', /Sitios web de Safari/);
+
+    const iosPwaDenied = recoveryHintForIssue('denied', 'passenger', {
+      secureContext: true,
+      supported: true,
+      inAppBrowser: false,
+      standalone: true,
+      browser: 'ios-safari',
+    });
+    assert.match(iosPwaDenied ?? '', /Sitios web de Safari/);
+    assert.doesNotMatch(iosPwaDenied ?? '', /"aA"/);
   });
 });
 
@@ -85,6 +112,34 @@ describe('queryGeolocationPermission', () => {
       }),
       null,
     );
+  });
+});
+
+describe('observeGeolocationPermission', () => {
+  it('notifies on permission state changes and unsubscribes cleanly', async () => {
+    let listener: (() => void) | null = null;
+    const status = {
+      state: 'denied',
+      addEventListener: (_type: 'change', fn: () => void) => {
+        listener = fn;
+      },
+      removeEventListener: (_type: 'change', fn: () => void) => {
+        if (listener === fn) listener = null;
+      },
+    };
+    const seen: string[] = [];
+    const unsubscribe = observeGeolocationPermission((state) => seen.push(state), {
+      permissions: { query: async () => status },
+    });
+    await Promise.resolve();
+    status.state = 'granted';
+    listener?.();
+    assert.deepEqual(seen, ['granted']);
+
+    unsubscribe();
+    status.state = 'prompt';
+    listener?.();
+    assert.deepEqual(seen, ['granted']);
   });
 });
 

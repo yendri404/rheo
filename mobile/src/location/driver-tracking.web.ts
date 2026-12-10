@@ -15,7 +15,7 @@ import {
 import {
   acquireScreenWakeLock,
   detectWebLocationEnvironment,
-  queryGeolocationPermission,
+  observeGeolocationPermission,
   recoveryHintForIssue,
   type LocationIssue,
   type WakeLockHandle,
@@ -39,6 +39,7 @@ let watchId: number | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 let onVisible: (() => void) | null = null;
 let onPageShow: ((event: PageTransitionEvent) => void) | null = null;
+let unobservePermission: (() => void) | null = null;
 let wakeLock: WakeLockHandle | null = null;
 let latest: GeolocationCoordinates | null = null;
 let lastFixAt: number | null = null;
@@ -74,11 +75,13 @@ function clearRuntimeResources(): void {
   if (heartbeat !== null) clearInterval(heartbeat);
   if (onVisible && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
   if (onPageShow && typeof window !== 'undefined') window.removeEventListener('pageshow', onPageShow);
+  unobservePermission?.();
   wakeLock?.release();
   watchId = null;
   heartbeat = null;
   onVisible = null;
   onPageShow = null;
+  unobservePermission = null;
   wakeLock = null;
 }
 
@@ -119,14 +122,8 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   probeInFlight = false;
   gpsLost = false;
 
-  const permission = await queryGeolocationPermission();
-  if (generation !== runGeneration) return trackingState.mode ?? 'denied';
-  if (permission === 'denied') {
-    const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
-    emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
-    return 'denied';
-  }
-
+  // Call `watchPosition` directly without gating on `navigator.permissions.query()`:
+  // iOS Safari / WebKit can report a stale `'denied'` state even after the user grants permission.
   emitState({ mode: 'foreground', issue: null, hint: null });
 
   const refreshWakeLock = () => {
@@ -166,7 +163,10 @@ export async function startDriverTracking(): Promise<TrackingMode> {
 
   let fellBack = false;
   const onPermissionDenied = () => {
-    clearRuntimeResources();
+    if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
     publishLocalDriverPosition(null);
     const issue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
     emitState({ mode: 'denied', issue, hint: recoveryHintForIssue(issue, 'driver', env) });
@@ -252,6 +252,9 @@ export async function startDriverTracking(): Promise<TrackingMode> {
     if (generation !== runGeneration) return;
     lastSent = null;
     fellBack = false;
+    if (trackingState.mode === 'denied') {
+      emitState({ mode: 'foreground', issue: null, hint: null });
+    }
     refreshWakeLock();
     startWatch(true);
   };
@@ -262,6 +265,9 @@ export async function startDriverTracking(): Promise<TrackingMode> {
   onPageShow = (event) => {
     if (event.persisted) handleResume();
   };
+  unobservePermission = observeGeolocationPermission((state) => {
+    if (state !== 'denied') handleResume();
+  });
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('pageshow', onPageShow);
 

@@ -20,8 +20,15 @@ export function useDriverTracking(tripOpen: boolean): DriverTrackingResult {
   const [attempt, setAttempt] = useState(0);
 
   const retry = useCallback(() => {
+    if (tripOpen) {
+      // Invoke directly inside the user's tap gesture so iOS Safari can show the location prompt.
+      startDriverTracking().catch(() => {
+        setState({ mode: 'denied', issue: 'denied', hint: null });
+      });
+      return;
+    }
     setAttempt((n) => n + 1);
-  }, []);
+  }, [tripOpen]);
 
   useEffect(() => {
     if (!tripOpen) {

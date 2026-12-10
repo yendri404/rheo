@@ -14,6 +14,8 @@ const AUTH_SETTLE_MS = 350;
 /** Minimum interval between heading-only WS updates (2 s for passengers to save resources). */
 const HEADING_SEND_INTERVAL_MS = 2_000;
 const HEADING_SEND_MIN_DELTA = 8;
+/** Re-send stationary passenger position periodically so slow WS auth or driver reconnects never miss it. */
+const PASSENGER_HEARTBEAT_MS = 12_000;
 
 /**
  * Live driver position from /ws/location, and shares the passenger's own position + compass heading
@@ -36,6 +38,7 @@ export function useDriverLocation(
   const ownHeadingRef = useRef<number | null>(ownHeading);
   ownHeadingRef.current = ownHeading;
   const lastSentHeadingRef = useRef<{ heading: number | null; at: number }>({ heading: null, at: 0 });
+  const lastSentPositionAtRef = useRef<number>(0);
   const headingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -55,7 +58,9 @@ export function useDriverLocation(
 
     function sendOwnPosition(target: WebSocket, pos: LatLng | null, heading: number | null) {
       if (!pos || target.readyState !== WebSocket.OPEN) return;
-      lastSentHeadingRef.current = { heading, at: Date.now() };
+      const now = Date.now();
+      lastSentHeadingRef.current = { heading, at: now };
+      lastSentPositionAtRef.current = now;
       target.send(JSON.stringify({ type: 'passenger-position', lat: pos.lat, lng: pos.lng, heading }));
     }
 
@@ -119,8 +124,22 @@ export function useDriverLocation(
     // A phone that changed network keeps a socket that looks open but receives nothing. The driver
     // reports every 10 s at most, so a long silence means this socket is dead.
     const watchdog = setInterval(() => {
-      if (Date.now() - lastActivity >= SILENT_SOCKET_MS) reconnect();
-    }, 10_000);
+      const now = Date.now();
+      if (now - lastActivity >= SILENT_SOCKET_MS) {
+        reconnect();
+        return;
+      }
+      // Re-send a stationary passenger's position periodically so slow WS auth never drops the only fix.
+      if (
+        socket &&
+        readyRef.current &&
+        socket.readyState === WebSocket.OPEN &&
+        ownPositionRef.current &&
+        now - lastSentPositionAtRef.current >= PASSENGER_HEARTBEAT_MS
+      ) {
+        sendOwnPosition(socket, ownPositionRef.current, ownHeadingRef.current);
+      }
+    }, 6_000);
 
     // Back on screen (the PWA or app was in the background, where the OS freezes sockets): the
     // socket may look open and be dead, so do not wait for the watchdog to show where the driver is now.
@@ -147,7 +166,9 @@ export function useDriverLocation(
     clearTimeout(headingTimerRef.current);
     headingTimerRef.current = undefined;
     const heading = ownHeadingRef.current;
-    lastSentHeadingRef.current = { heading, at: Date.now() };
+    const now = Date.now();
+    lastSentHeadingRef.current = { heading, at: now };
+    lastSentPositionAtRef.current = now;
     socket.send(JSON.stringify({ type: 'passenger-position', lat: ownPosition.lat, lng: ownPosition.lng, heading }));
   }, [enabled, ownPosition]);
 

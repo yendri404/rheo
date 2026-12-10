@@ -52,9 +52,12 @@ export function isValidCoordinate(lat: number, lng: number): boolean {
   return true;
 }
 
-/** True unless `timestamp` is a valid epoch ms that is older than `MAX_FIX_AGE_MS`. */
+/** Minimum plausible Unix epoch ms (~2001); smaller values indicate seconds or a monotonic clock. */
+const MIN_EPOCH_MS = 1_000_000_000_000;
+
+/** True unless `timestamp` is a valid Unix epoch ms that is older than `MAX_FIX_AGE_MS`. */
 export function isFreshFix(timestamp: number | null | undefined, now: number): boolean {
-  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return true;
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp < MIN_EPOCH_MS) return true;
   return now - timestamp <= MAX_FIX_AGE_MS;
 }
 

@@ -19,19 +19,27 @@ export type WebLocationEnv = {
   secureContext: boolean;
   supported: boolean;
   inAppBrowser: boolean;
+  standalone: boolean;
   browser: BrowserEnv;
 };
 
 const IN_APP_UA = /FBAN|FBAV|Instagram|Line\/|Snapchat|TikTok|Musical_ly|BytedanceWebview|Twitter|MicroMessenger/i;
 
 export function detectWebLocationEnvironment(
-  win: { isSecureContext?: boolean } | undefined = typeof window !== 'undefined' ? window : undefined,
-  nav: { geolocation?: unknown; userAgent?: string } | undefined = typeof navigator !== 'undefined' ? navigator : undefined,
+  win: { isSecureContext?: boolean; matchMedia?: (query: string) => { matches?: boolean } } | undefined = typeof window !==
+  'undefined'
+    ? window
+    : undefined,
+  nav: { geolocation?: unknown; userAgent?: string; standalone?: boolean } | undefined = typeof navigator !== 'undefined'
+    ? (navigator as unknown as { geolocation?: unknown; userAgent?: string; standalone?: boolean })
+    : undefined,
 ): WebLocationEnv {
   const ua = nav?.userAgent ?? '';
   const secureContext = win?.isSecureContext !== false;
   const supported = Boolean(nav && 'geolocation' in nav && nav.geolocation);
   const inAppBrowser = IN_APP_UA.test(ua);
+  const standalone =
+    nav?.standalone === true || Boolean(win?.matchMedia?.('(display-mode: standalone)')?.matches);
 
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
   const isAndroid = /Android/i.test(ua);
@@ -45,7 +53,7 @@ export function detectWebLocationEnvironment(
     browser = isChrome ? 'android-chrome' : 'android-other';
   }
 
-  return { secureContext, supported, inAppBrowser, browser };
+  return { secureContext, supported, inAppBrowser, standalone, browser };
 }
 
 /**
@@ -83,7 +91,10 @@ export function recoveryHintForIssue(
       : 'Activa tu ubicación para saber cuándo está cerca el chofer.';
   switch (env.browser) {
     case 'ios-safari':
-      return `${purpose} En Safari: toca "aA" (o el ícono de ajustes) → Configuración del sitio web → Ubicación → Permitir, y verifica Ajustes → Privacidad → Localización.`;
+      if (env.standalone) {
+        return `${purpose} En iPhone: Ajustes → Privacidad y seguridad → Localización → Sitios web de Safari → Al usar la app.`;
+      }
+      return `${purpose} En Safari: toca el ícono a la izquierda de la barra (o "aA") → Configuración del sitio web → Ubicación → Permitir. Si sigue bloqueado: Ajustes → Privacidad y seguridad → Localización → Sitios web de Safari → Al usar la app.`;
     case 'ios-other':
       return `${purpose} En iPhone: Ajustes → selecciona tu navegador → Ubicación → Al usar la app.`;
     case 'android-chrome':
@@ -97,14 +108,27 @@ export function recoveryHintForIssue(
 
 export type PermissionQueryResult = 'granted' | 'denied' | 'prompt' | null;
 
+type PermissionStatusLike = {
+  state?: string;
+  addEventListener?: (type: 'change', listener: () => void) => void;
+  removeEventListener?: (type: 'change', listener: () => void) => void;
+};
+
+type NavigatorWithPermissions = {
+  permissions?: {
+    query?: (desc: { name: 'geolocation' }) => Promise<PermissionStatusLike>;
+  };
+};
+
 /**
  * Safely queries `navigator.permissions.query({ name: 'geolocation' })`.
  * Returns `null` when unsupported (e.g. Safari < 16) or when the browser throws.
+ * NOTE: Never use `'denied'` from this API to skip calling `watchPosition`/`getCurrentPosition`,
+ * because iOS Safari / WebKit can report a stale `'denied'` state after the user grants permission.
  */
 export async function queryGeolocationPermission(
-  nav: { permissions?: { query?: (desc: { name: 'geolocation' }) => Promise<{ state?: string }> } } | undefined = typeof navigator !==
-  'undefined'
-    ? (navigator as unknown as { permissions?: { query?: (desc: { name: 'geolocation' }) => Promise<{ state?: string }> } })
+  nav: NavigatorWithPermissions | undefined = typeof navigator !== 'undefined'
+    ? (navigator as unknown as NavigatorWithPermissions)
     : undefined,
 ): Promise<PermissionQueryResult> {
   try {
@@ -118,6 +142,49 @@ export async function queryGeolocationPermission(
   } catch {
     return null;
   }
+}
+
+/**
+ * Subscribes to geolocation permission changes so granting permission in the browser's site
+ * settings recovers automatically without requiring a page reload. Returns an unsubscribe callback.
+ */
+export function observeGeolocationPermission(
+  onChange: (state: Exclude<PermissionQueryResult, null>) => void,
+  nav: NavigatorWithPermissions | undefined = typeof navigator !== 'undefined'
+    ? (navigator as unknown as NavigatorWithPermissions)
+    : undefined,
+): () => void {
+  let disposed = false;
+  let statusRef: PermissionStatusLike | null = null;
+  const handleChange = () => {
+    if (disposed) return;
+    const state = statusRef?.state;
+    if (state === 'granted' || state === 'denied' || state === 'prompt') {
+      onChange(state);
+    }
+  };
+
+  try {
+    const query = nav?.permissions?.query;
+    if (typeof query === 'function') {
+      void query
+        .call(nav!.permissions, { name: 'geolocation' })
+        .then((status) => {
+          if (disposed || !status || typeof status.addEventListener !== 'function') return;
+          statusRef = status;
+          status.addEventListener('change', handleChange);
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Permissions API unavailable; ignore.
+  }
+
+  return () => {
+    disposed = true;
+    statusRef?.removeEventListener?.('change', handleChange);
+    statusRef = null;
+  };
 }
 
 export type WakeLockHandle = { release: () => void };
