@@ -154,7 +154,7 @@ export function NativeDriverMap({
         mapStyle={MAP_STYLE}
         logo={false}
         compass={false}
-        attributionPosition={{ bottom: 8, right: 8 }}
+        attribution={false}
         // Explicit on purpose: on Android the map only claims the touch from the parent ScrollView
         // (requestDisallowInterceptTouchEvent) when this prop was actually set; left unset, a vertical
         // drag on the map scrolls the sheet instead of panning the map.

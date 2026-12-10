@@ -226,9 +226,9 @@ export function PassengersMap({
   useEffect(() => {
     onRoutePoseChangeRef.current?.({
       position: snappedDriverPosition,
-      heading: alignToRoute ? routeRoadHeading : null,
+      heading: routeRoadHeading,
     });
-  }, [snappedDriverPosition, routeRoadHeading, alignToRoute]);
+  }, [snappedDriverPosition, routeRoadHeading]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
@@ -286,11 +286,14 @@ export function PassengersMap({
   passengersGeoJsonRef.current = passengersGeoJson;
 
   function resolveDriverHeading(point: LatLng | null): number {
+    // On an active route, always snap the GPS arrow to the road direction.
+    const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
+    if (roadHeading !== null) return roadHeading;
+    // Off-route: act as a live magnetic compass only when compass mode (`alignToRoute`) is active.
     if (alignToRouteRef.current) {
-      const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
-      if (roadHeading !== null) return roadHeading;
+      return driverHeadingRef.current ?? movementHeadingRef.current;
     }
-    return driverHeadingRef.current ?? movementHeadingRef.current;
+    return movementHeadingRef.current;
   }
 
   function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading = effectiveDriverHeadingRef.current) {
@@ -408,7 +411,7 @@ export function PassengersMap({
       zoom: 15,
       pitch: 0,
       maxPitch: 0,
-      attributionControl: { compact: true },
+      attributionControl: false,
     });
     map.touchPitch.disable();
     map.on('style.load', () => {
@@ -686,6 +689,31 @@ export function PassengersMap({
     const source = map.getSource(ROUTE_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(routeGeoJson);
   }, [routeGeoJson]);
+
+  // When a route to a passenger becomes active (or switches target) while compass mode is on,
+  // snap the camera view back onto the route-aligned navigation pose.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !drivingRoute || !alignToRouteRef.current) return;
+    const anchor = snappedDriverPosition ?? shownRef.current ?? driverPosition;
+    if (!anchor) return;
+    followRef.current = true;
+    setFollowing(true);
+    const nextHeading = resolveDriverHeading(anchor);
+    setTargetDriverHeading(nextHeading);
+    const cam = cameraFor(
+      map,
+      anchor,
+      passengersRef.current,
+      focusModeRef.current,
+      selectedUserIdRef.current,
+      paddingByModeRef.current[focusModeRef.current],
+      nextHeading,
+      true,
+      navPaddingRef.current,
+    );
+    easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+  }, [drivingRoute, routeTargetUserId]);
 
   useEffect(() => {
     const map = mapRef.current;

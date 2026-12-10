@@ -253,6 +253,21 @@ export function NativePassengersMap({
     }
   }, [passengers, selectedUserId, ready, reduceMotion]);
 
+  // When a route to a passenger becomes active (or switches target) while compass mode is on,
+  // snap the camera view back onto the route-aligned navigation pose.
+  useEffect(() => {
+    if (!ready || !drivingRoute || !alignToRouteRef.current) return;
+    const anchor = snappedDriverPosition ?? shownRef.current ?? driverPosition;
+    if (!anchor) return;
+    followRef.current = true;
+    setFollowing(true);
+    moveCamera(
+      framingForMode(anchor, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
+      reduceMotion ? 0 : FOCUS_ANIMATION_MS,
+      'ease',
+    );
+  }, [drivingRoute, routeTargetUserId, ready, reduceMotion]);
+
   useEffect(() => {
     if (ready && followRef.current && !alignToRouteRef.current) {
       moveCamera(
@@ -416,15 +431,16 @@ export function NativePassengersMap({
   useEffect(() => {
     onRoutePoseChangeRef.current?.({
       position: snappedDriverPosition,
-      heading: alignToRoute ? routeRoadHeading : null,
+      heading: routeRoadHeading,
     });
-  }, [snappedDriverPosition, routeRoadHeading, alignToRoute]);
+  }, [snappedDriverPosition, routeRoadHeading]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
   }, []);
 
-  const rawDriverHeading = (alignToRoute ? shownRoadHeading : null) ?? driverHeading ?? movementHeading;
+  // Snap to road whenever on a route; off-route, use live compass only when compass mode is active.
+  const rawDriverHeading = shownRoadHeading ?? (alignToRoute ? driverHeading ?? movementHeading : movementHeading);
   const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
   effectiveDriverHeadingRef.current = effectiveDriverHeading;
   useEffect(() => {
@@ -461,10 +477,7 @@ export function NativePassengersMap({
         mapStyle={MAP_STYLE}
         logo={false}
         compass={false}
-        attributionPosition={{
-          bottom: fullBleed ? Math.round(insets.bottom) + (bottomAction ? 76 : 12) : 8,
-          right: 12,
-        }}
+        attribution={false}
         dragPan
         touchRotate
         onRegionWillChange={onRegionWillChange}

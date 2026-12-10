@@ -101,7 +101,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       zoom: ZOOM,
       pitch: 0,
       maxPitch: 0,
-      attributionControl: { compact: true },
+      attributionControl: false,
     });
     map.touchPitch.disable();
     map.on('style.load', () => {

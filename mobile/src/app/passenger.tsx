@@ -233,6 +233,7 @@ function PassengerScreen() {
               )}
             </View>
           )}
+          {/* Temporary GPS debug banner (uncomment to diagnose Safari/PWA geolocation):
           {ownLocation.debug && (
             <View style={styles.debugBanner}>
               <Text selectable style={styles.debugBannerText}>
@@ -240,6 +241,7 @@ function PassengerScreen() {
               </Text>
             </View>
           )}
+          */}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
               {error}
@@ -269,6 +271,7 @@ function PassengerScreen() {
               <Text style={styles.cancelLabel}>Activar avisos de ruta</Text>
             </Pressable>
           )}
+          {/* Temporary GPS debug banner (uncomment to diagnose Safari/PWA geolocation):
           {ownLocation.debug && (
             <View style={styles.debugBanner}>
               <Text selectable style={styles.debugBannerText}>
@@ -276,6 +279,7 @@ function PassengerScreen() {
               </Text>
             </View>
           )}
+          */}
           {error && (
             <Text style={styles.error} accessibilityRole="alert">
               {error}
