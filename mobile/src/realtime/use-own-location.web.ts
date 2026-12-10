@@ -194,7 +194,40 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
       setHint((prev) => (prev ? null : prev));
       startWatch(true);
     };
-    retrySyncRef.current = handleResume;
+    const requestOnGesture = () => {
+      if (disposed) return;
+      fellBack = false;
+      clearWatch();
+      setIssue((prev) => (prev === 'denied' || prev === 'signal-lost' ? null : prev));
+      setHint((prev) => (prev ? null : prev));
+      setDebugInfo((prev) => (prev ? { ...prev, mode: 'gesture-get', lastErr: null } : prev));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          onPosition(pos);
+          startWatch(true);
+        },
+        (error) => {
+          if (disposed) return;
+          setDebugInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  lastErr: `G code=${error.code} "${error.message || 'no-msg'}"`,
+                }
+              : prev,
+          );
+          if (error.code === error.PERMISSION_DENIED || error.code === 1) {
+            const nextIssue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
+            setIssue(nextIssue);
+            setHint(recoveryHintForIssue(nextIssue, 'passenger', env));
+            return;
+          }
+          startWatch(false);
+        },
+        HIGH_ACCURACY_OPTIONS,
+      );
+    };
+    retrySyncRef.current = requestOnGesture;
 
     const unobservePermission = observeGeolocationPermission((state) => {
       setDebugInfo((prev) => (prev ? { ...prev, perm: state } : prev));
@@ -222,7 +255,7 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
   const denied = issue === 'denied' || issue === 'insecure' || issue === 'unsupported' || issue === 'in-app-browser';
   const debug = debugInfo
     ? [
-        `[GPS DEBUG v6] ${debugInfo.browser}${debugInfo.standalone ? ' PWA' : ' tab'}${debugInfo.inApp ? ' IN-APP' : ''}`,
+        `[GPS DEBUG v7] ${debugInfo.browser}${debugInfo.standalone ? ' PWA' : ' tab'}${debugInfo.inApp ? ' IN-APP' : ''}`,
         `https=${debugInfo.secure} perm=${debugInfo.perm} mode=${debugInfo.mode} issue=${issue ?? 'ok'}`,
         position
           ? `pos=${position.lat.toFixed(5)},${position.lng.toFixed(5)} ±${accuracy != null ? Math.round(accuracy) : '?'}m (fixes=${debugInfo.fixes})`
