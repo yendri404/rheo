@@ -31,6 +31,18 @@ import {
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
+import {
+  createRoadCandidateCache,
+  DRIVABLE_ROAD_LAYER_IDS,
+  extractRoadCandidates,
+  OPENMAPTILES_ROAD_SOURCE_LAYER,
+  OPENMAPTILES_SOURCE_ID,
+  sameLatLng,
+  searchRadiusPixels,
+  snapToNearestRoad,
+  type GeoJsonFeatureLike,
+  type StreetSnapResult,
+} from './road-snap';
 import { useDrivingRoute } from './use-driving-route';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -150,6 +162,22 @@ export function PassengersMap({
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const alignToRouteRef = useRef(false);
   const [alignToRoute, setAlignToRoute] = useState(false);
+  const drivableLayersRef = useRef<string[]>([]);
+  const roadCacheRef = useRef(createRoadCandidateCache());
+  const [mapStyleReady, setMapStyleReady] = useState(false);
+  const mapStyleReadyRef = useRef(false);
+  const [streetSnap, setStreetSnap] = useState<StreetSnapResult | null>(null);
+  const streetSnapRef = useRef<StreetSnapResult | null>(null);
+  const driverPositionRef = useRef(driverPosition);
+  driverPositionRef.current = driverPosition;
+  const routeSnappedPositionRef = useRef<LatLng | null>(null);
+  const rawTravelAnchorRef = useRef<LatLng | null>(null);
+  const rawTravelHeadingRef = useRef<number | null>(null);
+  const lastEmittedPoseRef = useRef<{ lat: number | null; lng: number | null; heading: number | null }>({
+    lat: null,
+    lng: null,
+    heading: null,
+  });
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const [topOverlayHeight, setTopOverlayHeight] = useState(0);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
@@ -201,15 +229,104 @@ export function PassengersMap({
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
   const drivingRouteRef = useRef(drivingRoute);
   drivingRouteRef.current = drivingRoute;
-  const snappedDriverPosition = useMemo(
+  const routeSnappedPosition = useMemo(
     () => snapPositionToRoute(drivingRoute, driverPosition),
     [drivingRoute, driverPosition],
   );
-  const displayDriverPosition = snappedDriverPosition ?? driverPosition;
+  routeSnappedPositionRef.current = routeSnappedPosition;
   const routeRoadHeading = useMemo(
     () => routeBearingAtPosition(drivingRoute, driverPosition),
     [drivingRoute, driverPosition],
   );
+
+  function computeStreetSnap(pos: (LatLng & { accuracy?: number | null }) | null): StreetSnapResult | null {
+    const map = mapRef.current;
+    if (!map || !pos || !mapStyleReadyRef.current) return null;
+    try {
+      const canvas = map.getCanvas();
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const pt = map.project([pos.lng, pos.lat]);
+      const radiusPx = searchRadiusPixels(pos.lat, map.getZoom());
+
+      let features: GeoJsonFeatureLike[] = [];
+      if (
+        drivableLayersRef.current.length > 0 &&
+        w > 0 &&
+        h > 0 &&
+        pt.x >= -radiusPx &&
+        pt.x <= w + radiusPx &&
+        pt.y >= -radiusPx &&
+        pt.y <= h + radiusPx
+      ) {
+        features = map.queryRenderedFeatures(
+          [
+            [pt.x - radiusPx, pt.y - radiusPx],
+            [pt.x + radiusPx, pt.y + radiusPx],
+          ],
+          { layers: drivableLayersRef.current },
+        ) as unknown as GeoJsonFeatureLike[];
+      }
+
+      if (features.length === 0 && map.getSource(OPENMAPTILES_SOURCE_ID)) {
+        features = map.querySourceFeatures(OPENMAPTILES_SOURCE_ID, {
+          sourceLayer: OPENMAPTILES_ROAD_SOURCE_LAYER,
+        }) as unknown as GeoJsonFeatureLike[];
+      }
+
+      const extracted = extractRoadCandidates(features);
+      if (extracted.length > 0) {
+        roadCacheRef.current.add(extracted, pos);
+      }
+
+      return snapToNearestRoad(roadCacheRef.current.values(), pos, {
+        travelHeading: rawTravelHeadingRef.current,
+        accuracy: pos.accuracy ?? null,
+        previous: streetSnapRef.current,
+      });
+    } catch {
+      return null;
+    }
+  }
+  const computeStreetSnapRef = useRef(computeStreetSnap);
+  computeStreetSnapRef.current = computeStreetSnap;
+
+  useEffect(() => {
+    if (!driverPosition) {
+      rawTravelAnchorRef.current = null;
+      rawTravelHeadingRef.current = null;
+      return;
+    }
+    const anchor = rawTravelAnchorRef.current;
+    if (!anchor) {
+      rawTravelAnchorRef.current = { lat: driverPosition.lat, lng: driverPosition.lng };
+      return;
+    }
+    if (distanceMeters(anchor, driverPosition) >= 6) {
+      const heading = bearingDegrees(anchor, driverPosition, 6);
+      if (heading !== null) rawTravelHeadingRef.current = heading;
+      rawTravelAnchorRef.current = { lat: driverPosition.lat, lng: driverPosition.lng };
+    }
+  }, [driverPosition]);
+
+  const isOnDrivingRoute = routeSnappedPosition !== null;
+  useEffect(() => {
+    if (!driverPosition || isOnDrivingRoute) {
+      streetSnapRef.current = null;
+      setStreetSnap((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!mapStyleReady) return;
+    const next = computeStreetSnap(driverPosition);
+    streetSnapRef.current = next;
+    setStreetSnap((prev) => (sameLatLng(prev?.position ?? null, next?.position ?? null) ? prev : next));
+  }, [driverPosition, isOnDrivingRoute, mapStyleReady]);
+
+  const effectiveSnappedPosition = useMemo(
+    () => routeSnappedPosition ?? streetSnap?.position ?? null,
+    [routeSnappedPosition, streetSnap],
+  );
+  const displayDriverPosition = effectiveSnappedPosition ?? driverPosition;
   const onRoutePoseChangeRef = useRef(onRoutePoseChange);
   onRoutePoseChangeRef.current = onRoutePoseChange;
   const onTargetPassengerChangeRef = useRef(onTargetPassengerChange);
@@ -224,11 +341,18 @@ export function PassengersMap({
   }, []);
 
   useEffect(() => {
+    const nextLat = effectiveSnappedPosition?.lat ?? null;
+    const nextLng = effectiveSnappedPosition?.lng ?? null;
+    const prev = lastEmittedPoseRef.current;
+    if (prev.lat === nextLat && prev.lng === nextLng && prev.heading === routeRoadHeading) {
+      return;
+    }
+    lastEmittedPoseRef.current = { lat: nextLat, lng: nextLng, heading: routeRoadHeading };
     onRoutePoseChangeRef.current?.({
-      position: snappedDriverPosition,
+      position: effectiveSnappedPosition,
       heading: routeRoadHeading,
     });
-  }, [snappedDriverPosition, routeRoadHeading]);
+  }, [effectiveSnappedPosition, routeRoadHeading]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
@@ -415,7 +539,12 @@ export function PassengersMap({
     });
     map.touchPitch.disable();
     map.on('style.load', () => {
-      for (const layer of map.getStyle().layers ?? []) {
+      const styleLayers = map.getStyle().layers ?? [];
+      const layerIds = new Set(styleLayers.map((l) => l.id));
+      drivableLayersRef.current = DRIVABLE_ROAD_LAYER_IDS.filter((id) => layerIds.has(id));
+      mapStyleReadyRef.current = true;
+      setMapStyleReady(true);
+      for (const layer of styleLayers) {
         if (layer.type === 'fill-extrusion') map.setLayoutProperty(layer.id, 'visibility', 'none');
       }
       registerWebMarkerImages(map);
@@ -542,12 +671,29 @@ export function PassengersMap({
         setAlignToRoute(false);
       }
     });
+    map.on('idle', () => {
+      if (
+        routeSnappedPositionRef.current === null &&
+        streetSnapRef.current === null &&
+        driverPositionRef.current !== null
+      ) {
+        const next = computeStreetSnapRef.current(driverPositionRef.current);
+        if (next) {
+          streetSnapRef.current = next;
+          setStreetSnap((prev) => (sameLatLng(prev?.position ?? null, next.position) ? prev : next));
+        }
+      }
+    });
     mapRef.current = map;
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       map.remove();
       mapRef.current = null;
       shownRef.current = null;
+      mapStyleReadyRef.current = false;
+      setMapStyleReady(false);
+      drivableLayersRef.current = [];
+      roadCacheRef.current.clear();
     };
   }, []);
 
@@ -695,7 +841,7 @@ export function PassengersMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !drivingRoute || !alignToRouteRef.current) return;
-    const anchor = snappedDriverPosition ?? shownRef.current ?? driverPosition;
+    const anchor = effectiveSnappedPosition ?? shownRef.current ?? driverPosition;
     if (!anchor) return;
     followRef.current = true;
     setFollowing(true);

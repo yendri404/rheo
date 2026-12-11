@@ -6,7 +6,15 @@ import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
 import { colors } from '../ui/theme';
 import { publishLocalDriverPosition } from './driver-position-store';
-import { GPS_INTERVAL_MS, shouldReport, shouldStopTracking, toPositionReport, type SentReport } from './position-report';
+import { createGpsFixFilter } from './gps-filter';
+import {
+  GPS_INTERVAL_MS,
+  isValidCoordinate,
+  shouldReport,
+  shouldStopTracking,
+  toPositionReport,
+  type SentReport,
+} from './position-report';
 import type { LocationIssue } from './web-geolocation';
 
 /**
@@ -74,6 +82,7 @@ let queue: Promise<unknown> = Promise.resolve();
 let lastSent: SentReport | null = null;
 // Bumped on every start: a 409 for a report sent during the previous trip must not stop the new one.
 let generation = 0;
+const gpsFilter = createGpsFixFilter();
 
 function serial<T>(step: () => Promise<T>): Promise<T> {
   const run = queue.then(step, step);
@@ -82,10 +91,23 @@ function serial<T>(step: () => Promise<T>): Promise<T> {
 }
 
 async function sendPosition(coords: Location.LocationObjectCoords): Promise<void> {
+  if (!isValidCoordinate(coords.latitude, coords.longitude)) return;
   const now = Date.now();
   const report = toPositionReport(coords);
-  const next = { lat: report.lat, lng: report.lng };
-  publishLocalDriverPosition({ ...report, accuracy: coords.accuracy });
+  const filtered = gpsFilter.push({
+    lat: report.lat,
+    lng: report.lng,
+    heading: report.heading,
+    accuracy: typeof coords.accuracy === 'number' && Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+    at: now,
+  });
+  if (filtered.action === 'reject-spike') return;
+
+  const cleanReport = { lat: filtered.fix.lat, lng: filtered.fix.lng, heading: filtered.fix.heading };
+  const next = { lat: cleanReport.lat, lng: cleanReport.lng };
+  if (filtered.action === 'accept') {
+    publishLocalDriverPosition({ ...cleanReport, accuracy: filtered.fix.accuracy });
+  }
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };
   const sentDuring = generation;
@@ -99,7 +121,7 @@ async function sendPosition(coords: Location.LocationObjectCoords): Promise<void
   try {
     // The OS can run this task without the app on screen, so nothing else has applied a test API address yet.
     await loadApiUrl();
-    await authenticatedApi(token).reportLocation(toPositionReport(coords));
+    await authenticatedApi(token).reportLocation(cleanReport);
   } catch (error) {
     if (error instanceof ApiError && shouldStopTracking(error.status)) await stopIfStillCurrent();
     // A report that did not get through (no signal, timeout) is retried with the next fix instead of waiting for the heartbeat.
@@ -111,6 +133,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
   return serial(async () => {
     generation += 1;
     lastSent = null; // A new trip reports its first fix immediately.
+    gpsFilter.reset();
     const foreground = await Location.requestForegroundPermissionsAsync();
     if (!foreground.granted) {
       emitState({ mode: 'denied', issue: 'denied', hint: null });
@@ -148,6 +171,7 @@ export function startDriverTracking(): Promise<TrackingMode> {
 
 export function stopDriverTracking(): Promise<void> {
   return serial(async () => {
+    gpsFilter.reset();
     publishLocalDriverPosition(null);
     emitState({ mode: null, issue: null, hint: null });
     foregroundWatch?.remove();

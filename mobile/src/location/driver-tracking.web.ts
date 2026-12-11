@@ -1,6 +1,7 @@
 import { ApiError, authenticatedApi } from '../api/client';
 import { readStoredToken } from '../session/stored-session';
 import { isDriverWsConnected, publishLocalDriverPosition, touchLocalDriverFixAt } from './driver-position-store';
+import { createGpsFixFilter } from './gps-filter';
 import {
   canSendHeartbeat,
   HEARTBEAT_MS,
@@ -48,6 +49,7 @@ let probeInFlight = false;
 let gpsLost = false;
 // Monotonic counter: a 409/401 from an earlier trip or watch restart must never stop a newer one.
 let generation = 0;
+const gpsFilter = createGpsFixFilter();
 
 let trackingState: TrackingState = { mode: null, issue: null, hint: null };
 const stateListeners = new Set<StateListener>();
@@ -114,6 +116,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
 
   // Tear down any previous watch/listeners cleanly before starting a fresh generation.
   clearRuntimeResources();
+  gpsFilter.reset();
   generation += 1;
   const runGeneration = generation;
   latest = null;
@@ -147,17 +150,40 @@ export async function startDriverTracking(): Promise<TrackingMode> {
     // since the OS answered the probe without error, treat it as confirmation that GPS is alive.
     if (!fromStationaryProbe && !isFreshFix(position.timestamp, now)) return;
 
-    latest = coords;
-    lastFixAt = now;
-    gpsLost = false;
-    touchLocalDriverFixAt(now);
     const coarse = isCoarseAccuracy(coords.accuracy);
     emitState({
       mode: 'foreground',
       issue: coarse ? 'approximate' : null,
       hint: coarse ? recoveryHintForIssue('approximate', 'driver', env) : null,
     });
-    publishLocalDriverPosition({ ...toPositionReport(coords), accuracy: coords.accuracy });
+
+    const report = toPositionReport(coords);
+    const filtered = gpsFilter.push({
+      lat: report.lat,
+      lng: report.lng,
+      heading: report.heading,
+      accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+      at: now,
+    });
+    if (filtered.action === 'reject-spike') return;
+
+    lastFixAt = now;
+    gpsLost = false;
+    touchLocalDriverFixAt(now);
+
+    if (filtered.action === 'hold-stationary') {
+      if (!latest) latest = coords;
+      maybeSendHttpFallback(runGeneration);
+      return;
+    }
+
+    latest = coords;
+    publishLocalDriverPosition({
+      lat: filtered.fix.lat,
+      lng: filtered.fix.lng,
+      heading: filtered.fix.heading,
+      accuracy: filtered.fix.accuracy,
+    });
     maybeSendHttpFallback(runGeneration);
   };
 
@@ -277,6 +303,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
 export async function stopDriverTracking(): Promise<void> {
   generation += 1;
   clearRuntimeResources();
+  gpsFilter.reset();
   latest = null;
   lastFixAt = null;
   lastSent = null;

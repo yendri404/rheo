@@ -16,7 +16,7 @@ export type PassengerMarker = {
 };
 
 export type PassengersMapProps = {
-  driverPosition: LatLng | null;
+  driverPosition: (LatLng & { accuracy?: number | null }) | null;
   /** Live compass/gyro or GPS heading of the driver in degrees clockwise from North. */
   driverHeading?: number | null;
   passengers: PassengerMarker[];
@@ -29,7 +29,10 @@ export type PassengersMapProps = {
   bottomAction?: ReactNode;
   /** Optional backend route fetcher (OSRM + Valhalla fallback, cached server-side). */
   fetchRoute?: RouteFetcher;
-  /** Called when the driver's road-snapped position or road-aligned heading changes (nulls when off-route). */
+  /**
+   * Called when the driver's road-snapped position (active driving route or nearest street fallback,
+   * `null` when unsnapped) or active route heading (`null` when off-route) changes.
+   */
   onRoutePoseChange?: (pose: { position: LatLng | null; heading: number | null }) => void;
   /** Called when the active target passenger (tapped or nearest) changes, so the backend can notify them. */
   onTargetPassengerChange?: (userId: string | null) => void;
