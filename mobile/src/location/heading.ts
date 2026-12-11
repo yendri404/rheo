@@ -118,8 +118,19 @@ export function headingFromDeviceOrientation(event: OrientationSample, screenAng
   const eastNegZ = -cosA * sinG - sinA * sinB * cosG;
   const northNegZ = -sinA * sinG + cosA * sinB * cosG;
 
-  const east = eastY + eastNegZ;
-  const north = northY + northNegZ;
+  // Screen-normal vertical component (1 when flat face-up, 0 when upright):
+  // smoothly blend from +Y (flat) to -Z (upright) so side-roll on an upright mount cannot skew yaw.
+  const upZ = cosB * cosG;
+  const wY = Math.max(0, Math.min(1, (upZ - 0.35) / 0.45));
+  const wNegZ = 1 - wY;
+
+  let east = wY * eastY + wNegZ * eastNegZ;
+  let north = wY * northY + wNegZ * northNegZ;
+
+  if (east * east + north * north < 1e-6) {
+    east = eastY + eastNegZ;
+    north = northY + northNegZ;
+  }
 
   if (east * east + north * north < 1e-6) {
     return normalizeHeading(360 - event.alpha + screenAngle);
@@ -139,9 +150,23 @@ export function headingFromQuaternion(
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(w)) {
     return null;
   }
-  // R * (0, 1, -1) projected to horizontal (East, North)
-  const east = 2 * (x * y - w * z - x * z - w * y);
-  const north = 1 - 2 * (x * x + z * z + y * z - w * x);
+  const eastY = 2 * (x * y - w * z);
+  const northY = 1 - 2 * (x * x + z * z);
+  const eastNegZ = -2 * (x * z + w * y);
+  const northNegZ = -2 * (y * z - w * x);
+
+  const upZ = 1 - 2 * (x * x + y * y);
+  const wY = Math.max(0, Math.min(1, (upZ - 0.35) / 0.45));
+  const wNegZ = 1 - wY;
+
+  let east = wY * eastY + wNegZ * eastNegZ;
+  let north = wY * northY + wNegZ * northNegZ;
+
+  if (east * east + north * north < 1e-6) {
+    east = eastY + eastNegZ;
+    north = northY + northNegZ;
+  }
+
   if (east * east + north * north < 1e-6) return null;
   return normalizeHeading(Math.atan2(east, north) * DEG + screenAngle);
 }

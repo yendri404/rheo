@@ -94,11 +94,14 @@ async function sendPosition(coords: Location.LocationObjectCoords): Promise<void
   if (!isValidCoordinate(coords.latitude, coords.longitude)) return;
   const now = Date.now();
   const report = toPositionReport(coords);
+  const speed =
+    typeof coords.speed === 'number' && Number.isFinite(coords.speed) && coords.speed >= 0 ? coords.speed : null;
   const filtered = gpsFilter.push({
     lat: report.lat,
     lng: report.lng,
     heading: report.heading,
     accuracy: typeof coords.accuracy === 'number' && Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+    speed,
     at: now,
   });
   if (filtered.action === 'reject-spike') return;
@@ -106,7 +109,11 @@ async function sendPosition(coords: Location.LocationObjectCoords): Promise<void
   const cleanReport = { lat: filtered.fix.lat, lng: filtered.fix.lng, heading: filtered.fix.heading };
   const next = { lat: cleanReport.lat, lng: cleanReport.lng };
   if (filtered.action === 'accept') {
-    publishLocalDriverPosition({ ...cleanReport, accuracy: filtered.fix.accuracy });
+    publishLocalDriverPosition({
+      ...cleanReport,
+      accuracy: filtered.fix.accuracy,
+      speed: filtered.fix.speed ?? null,
+    });
   }
   if (!shouldReport(lastSent, next, now)) return;
   lastSent = { ...next, at: now };

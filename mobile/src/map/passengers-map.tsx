@@ -16,7 +16,7 @@ export type PassengerMarker = {
 };
 
 export type PassengersMapProps = {
-  driverPosition: (LatLng & { accuracy?: number | null }) | null;
+  driverPosition: (LatLng & { heading?: number | null; accuracy?: number | null; speed?: number | null }) | null;
   /** Live compass/gyro or GPS heading of the driver in degrees clockwise from North. */
   driverHeading?: number | null;
   passengers: PassengerMarker[];

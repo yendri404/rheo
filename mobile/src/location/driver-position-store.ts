@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { LatLng } from '../map/proximity';
 
-export type LocalDriverPosition = LatLng & { heading: number | null; accuracy?: number | null };
+export type LocalDriverPosition = LatLng & {
+  heading: number | null;
+  accuracy?: number | null;
+  speed?: number | null;
+};
 
 type Listener = (position: LocalDriverPosition | null) => void;
 

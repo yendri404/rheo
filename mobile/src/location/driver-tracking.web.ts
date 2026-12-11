@@ -158,11 +158,14 @@ export async function startDriverTracking(): Promise<TrackingMode> {
     });
 
     const report = toPositionReport(coords);
+    const speed =
+      typeof coords.speed === 'number' && Number.isFinite(coords.speed) && coords.speed >= 0 ? coords.speed : null;
     const filtered = gpsFilter.push({
       lat: report.lat,
       lng: report.lng,
       heading: report.heading,
       accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+      speed,
       at: now,
     });
     if (filtered.action === 'reject-spike') return;
@@ -183,6 +186,7 @@ export async function startDriverTracking(): Promise<TrackingMode> {
       lng: filtered.fix.lng,
       heading: filtered.fix.heading,
       accuracy: filtered.fix.accuracy,
+      speed: filtered.fix.speed ?? null,
     });
     maybeSendHttpFallback(runGeneration);
   };

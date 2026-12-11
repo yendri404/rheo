@@ -74,8 +74,8 @@ describe('headingFromDeviceOrientation', () => {
   });
 
   it('computes consistent tilt-compensated heading flat, handheld, and upright', () => {
-    // Facing East (alpha = 270) at beta = 0° (flat), 45° (handheld), 90° (vertical)
-    for (const beta of [0, 45, 90]) {
+    // Facing East (alpha = 270) at beta = 0° (flat), 45° (handheld), 75° (tilted), 90° (vertical)
+    for (const beta of [0, 45, 75, 90]) {
       const h = headingFromDeviceOrientation({ alpha: 270, beta, gamma: 0, absolute: true }, 0);
       assert.ok(h !== null && Math.abs(h - 90) < 0.5, `expected ~90 at beta=${beta}, got ${h}`);
     }
@@ -93,5 +93,25 @@ describe('headingFromQuaternion', () => {
     const s = Math.SQRT1_2;
     const east = headingFromQuaternion([0, 0, -s, s], 0);
     assert.ok(east !== null && Math.abs(east - 90) < 0.5);
+  });
+
+  it('keeps upright mounted phones immune to sideways steering-wheel roll', () => {
+    const rad = Math.PI / 180;
+    const mul = (
+      a: readonly [number, number, number, number],
+      b: readonly [number, number, number, number],
+    ): [number, number, number, number] => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ];
+    // Upright facing North (rotX 90°), rolled sideways 20° and 30° around device Z
+    const qx: [number, number, number, number] = [Math.sin(45 * rad), 0, 0, Math.cos(45 * rad)];
+    for (const rollDeg of [20, -25, 30]) {
+      const qz: [number, number, number, number] = [0, 0, Math.sin((rollDeg / 2) * rad), Math.cos((rollDeg / 2) * rad)];
+      const h = headingFromQuaternion(mul(qx, qz), 0);
+      assert.ok(h !== null && (h < 0.5 || h > 359.5), `expected ~0° at roll=${rollDeg}°, got ${h}`);
+    }
   });
 });

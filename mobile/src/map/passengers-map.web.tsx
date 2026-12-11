@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
+import { createDrivingHeadingTracker } from '../location/driving-heading';
 import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
@@ -171,8 +172,7 @@ export function PassengersMap({
   const driverPositionRef = useRef(driverPosition);
   driverPositionRef.current = driverPosition;
   const routeSnappedPositionRef = useRef<LatLng | null>(null);
-  const rawTravelAnchorRef = useRef<LatLng | null>(null);
-  const rawTravelHeadingRef = useRef<number | null>(null);
+  const drivingHeadingRef = useRef(createDrivingHeadingTracker());
   const lastEmittedPoseRef = useRef<{ lat: number | null; lng: number | null; heading: number | null }>({
     lat: null,
     lng: null,
@@ -280,7 +280,7 @@ export function PassengersMap({
       }
 
       return snapToNearestRoad(roadCacheRef.current.values(), pos, {
-        travelHeading: rawTravelHeadingRef.current,
+        travelHeading: drivingHeadingRef.current.travelHeading(),
         accuracy: pos.accuracy ?? null,
         previous: streetSnapRef.current,
       });
@@ -292,21 +292,7 @@ export function PassengersMap({
   computeStreetSnapRef.current = computeStreetSnap;
 
   useEffect(() => {
-    if (!driverPosition) {
-      rawTravelAnchorRef.current = null;
-      rawTravelHeadingRef.current = null;
-      return;
-    }
-    const anchor = rawTravelAnchorRef.current;
-    if (!anchor) {
-      rawTravelAnchorRef.current = { lat: driverPosition.lat, lng: driverPosition.lng };
-      return;
-    }
-    if (distanceMeters(anchor, driverPosition) >= 6) {
-      const heading = bearingDegrees(anchor, driverPosition, 6);
-      if (heading !== null) rawTravelHeadingRef.current = heading;
-      rawTravelAnchorRef.current = { lat: driverPosition.lat, lng: driverPosition.lng };
-    }
+    drivingHeadingRef.current.onPosition(driverPosition, Date.now());
   }, [driverPosition]);
 
   const isOnDrivingRoute = routeSnappedPosition !== null;
@@ -340,19 +326,30 @@ export function PassengersMap({
     onTargetPassengerChangeRef.current?.(null);
   }, []);
 
+  const relayedHeading = useMemo(() => {
+    if (routeRoadHeading !== null) return routeRoadHeading;
+    if (drivingHeadingRef.current.isMoving(Date.now())) {
+      return (
+        (streetSnap && drivingHeadingRef.current.travelHeading() !== null ? streetSnap.roadBearing : null) ??
+        drivingHeadingRef.current.travelHeading()
+      );
+    }
+    return null;
+  }, [routeRoadHeading, streetSnap, driverPosition]);
+
   useEffect(() => {
     const nextLat = effectiveSnappedPosition?.lat ?? null;
     const nextLng = effectiveSnappedPosition?.lng ?? null;
     const prev = lastEmittedPoseRef.current;
-    if (prev.lat === nextLat && prev.lng === nextLng && prev.heading === routeRoadHeading) {
+    if (prev.lat === nextLat && prev.lng === nextLng && prev.heading === relayedHeading) {
       return;
     }
-    lastEmittedPoseRef.current = { lat: nextLat, lng: nextLng, heading: routeRoadHeading };
+    lastEmittedPoseRef.current = { lat: nextLat, lng: nextLng, heading: relayedHeading };
     onRoutePoseChangeRef.current?.({
       position: effectiveSnappedPosition,
-      heading: routeRoadHeading,
+      heading: relayedHeading,
     });
-  }, [effectiveSnappedPosition, routeRoadHeading]);
+  }, [effectiveSnappedPosition, relayedHeading]);
 
   useEffect(() => () => {
     onRoutePoseChangeRef.current?.({ position: null, heading: null });
@@ -410,14 +407,19 @@ export function PassengersMap({
   passengersGeoJsonRef.current = passengersGeoJson;
 
   function resolveDriverHeading(point: LatLng | null): number {
-    // On an active route, always snap the GPS arrow to the road direction.
-    const roadHeading = routeBearingAtPosition(drivingRouteRef.current, point);
-    if (roadHeading !== null) return roadHeading;
-    // Off-route: act as a live magnetic compass only when compass mode (`alignToRoute`) is active.
-    if (alignToRouteRef.current) {
-      return driverHeadingRef.current ?? movementHeadingRef.current;
-    }
-    return movementHeadingRef.current;
+    const routeHeading = routeBearingAtPosition(drivingRouteRef.current, point);
+    const streetHeading =
+      streetSnapRef.current && drivingHeadingRef.current.travelHeading() !== null
+        ? streetSnapRef.current.roadBearing
+        : null;
+    return drivingHeadingRef.current.resolve({
+      routeRoadHeading: routeHeading,
+      streetRoadHeading: streetHeading,
+      alignToRoute: alignToRouteRef.current,
+      rawCompass: driverHeadingRef.current,
+      movementHeading: movementHeadingRef.current,
+      nowMs: Date.now(),
+    }).heading;
   }
 
   function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading = effectiveDriverHeadingRef.current) {
@@ -694,6 +696,7 @@ export function PassengersMap({
       setMapStyleReady(false);
       drivableLayersRef.current = [];
       roadCacheRef.current.clear();
+      drivingHeadingRef.current.reset();
     };
   }, []);
 
@@ -779,12 +782,12 @@ export function PassengersMap({
     frameRef.current = requestAnimationFrame(step);
   }, [displayDriverPosition]);
 
-  // Update target driver rotation when compass/GPS heading, route, or route-alignment mode changes.
+  // Update target driver rotation when compass/GPS heading, route, street snap, or route-alignment mode changes.
   useEffect(() => {
     const point = shownRef.current ?? displayDriverPosition;
     if (!point) return;
     setTargetDriverHeading(resolveDriverHeading(point));
-  }, [driverHeading, drivingRoute, alignToRoute]);
+  }, [driverHeading, drivingRoute, streetSnap, alignToRoute]);
 
   // Apply smoothed driver rotation immediately to the GPU symbol layer, and lock camera bearing
   // to rotation changes whenever route-alignment is active (even if the user pans/zooms).
@@ -899,7 +902,7 @@ export function PassengersMap({
         : { label: 'Ver todos', onPress: focusAll }
       : null;
   const hasMapControls = true;
-  const compassFacingHeading = driverHeading ?? smoothDriverHeading;
+  const compassFacingHeading = drivingHeadingRef.current.calibratedCompass(driverHeading) ?? smoothDriverHeading;
   const compassMapBearing = alignToRoute ? smoothDriverHeading : 0;
 
   return (

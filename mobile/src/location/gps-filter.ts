@@ -3,6 +3,7 @@ import { distanceMeters, type LatLng } from '../map/proximity.ts';
 export type GpsFix = LatLng & {
   heading: number | null;
   accuracy: number | null;
+  speed?: number | null;
   at: number;
 };
 
@@ -101,6 +102,7 @@ export function createGpsFixFilter(): GpsFixFilter {
           accepted = {
             ...accepted,
             heading: next.heading ?? accepted.heading,
+            speed: next.speed ?? accepted.speed ?? null,
             at: next.at,
           };
           return { action: 'hold-stationary', fix: accepted };
