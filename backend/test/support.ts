@@ -4,6 +4,7 @@ import { InMemoryUserRepository } from '../src/infrastructure/memory/in-memory-u
 import type { RouteInput } from '../src/companies/company.ts';
 import { buildApp } from '../src/http/app.ts';
 import { WsHub } from '../src/infrastructure/realtime/ws-hub.ts';
+import type { DrivingRouteService } from '../src/routing/driving-route-service.ts';
 import { AuthService } from '../src/users/auth-service.ts';
 import { hashPassword } from '../src/users/password.ts';
 import type { TripEvents, TripNotifier, TripState } from '../src/trips/ports.ts';
@@ -76,7 +77,7 @@ export async function setup() {
 }
 
 /** The same world behind the real HTTP app. Everyone logs in with the password "secret123". */
-export async function appWorld(options: { adminPassword?: string } = {}) {
+export async function appWorld(options: { adminPassword?: string; routesService?: DrivingRouteService } = {}) {
   const base = await world(await hashPassword('secret123'));
   const { users, companies, trips } = base;
   const hub = new WsHub();
@@ -89,6 +90,7 @@ export async function appWorld(options: { adminPassword?: string } = {}) {
     authService: new AuthService(users),
     jwtSecret: 'test-secret',
     adminPassword: options.adminPassword,
+    routesService: options.routesService,
   });
   await app.ready();
   return { ...base, app, hub, tripService };

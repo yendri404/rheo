@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
+import type { DrivingRouteService } from '../routing/driving-route-service.ts';
 import { AppError } from '../shared/app-error.ts';
 import type { ActiveTrip } from '../trips/trip.ts';
 import type { TripService } from '../trips/trip-service.ts';
@@ -16,6 +17,8 @@ const WS_AUTH_TIMEOUT_MS = 5_000;
 const WS_UNAUTHORIZED = 4401;
 /** Drop updates that arrive faster than this, so a buggy client cannot flood passengers. */
 const MIN_INTERVAL_MS = 500;
+const DEFAULT_ETA_REFRESH_COOLDOWN_MS = 15_000;
+const DEFAULT_ETA_PERIODIC_REFRESH_MS = 25_000;
 
 const authMessage = z.object({ type: z.literal('auth'), token: z.string() });
 const positionFields = z.object({
@@ -38,6 +41,9 @@ const passengerPositionMessage = z.object({
   lng: z.number().min(-180).max(180),
   heading: z.number().min(0).max(360).nullish(),
 });
+const requestEtaMessage = z.object({
+  type: z.literal('request-eta'),
+});
 
 export type PositionReport = z.infer<typeof positionFields>;
 /** `relayed`/`throttled` both mean "keep sending"; `no-trip` means the driver should stop tracking. */
@@ -45,7 +51,14 @@ export type ReportOutcome = 'relayed' | 'throttled' | 'no-trip';
 
 type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date; simulated: boolean };
 type PassengerPosition = { userId: string; lat: number; lng: number; heading: number | null; at: Date };
+type TripEta = { targetUserId: string; etaSeconds: number; computedAt: Date };
 type Client = { socket: WebSocket; user: User; alive: boolean };
+export type LocationRelayOptions = {
+  routesService?: DrivingRouteService;
+  etaRefreshCooldownMs?: number;
+  etaPeriodicRefreshMs?: number;
+  now?: () => number;
+};
 
 export function canSeeDriver(trip: ActiveTrip | null, user: User): trip is ActiveTrip {
   return trip !== null && user.role === 'passenger' && trip.passengers.some((passenger) => passenger.userId === user.id);
@@ -67,10 +80,20 @@ export function drives(trip: ActiveTrip, driver: User): boolean {
 export class LocationRelay {
   readonly #clients = new Set<Client>();
   readonly #tripService: TripService;
+  readonly #routesService: DrivingRouteService | undefined;
+  readonly #etaRefreshCooldownMs: number;
+  readonly #etaPeriodicRefreshMs: number;
+  readonly #now: () => number;
   /** Latest driver position per running trip. */
   readonly #last = new Map<string, DriverPosition>();
   /** Active target passenger id per running trip (who the driver is heading to next). */
   readonly #target = new Map<string, string | null>();
+  /** Latest computed ETA per running trip. */
+  readonly #eta = new Map<string, TripEta>();
+  /** In-flight ETA lookups keyed by `${tripId}:${targetUserId}` to deduplicate concurrent requests. */
+  readonly #etaInFlight = new Map<string, Promise<void>>();
+  /** Last accepted client `request-eta` timestamp keyed by `${tripId}:${userId}`. */
+  readonly #etaRequestedAt = new Map<string, number>();
   /** Latest passenger positions per running trip, keyed by tripId -> userId. */
   readonly #passengerLast = new Map<string, Map<string, PassengerPosition>>();
   /** Time of the latest accepted report per driver, for throttling. */
@@ -79,8 +102,12 @@ export class LocationRelay {
   readonly #passengerReportedAt = new Map<string, number>();
   #heartbeat: NodeJS.Timeout | undefined;
 
-  constructor(tripService: TripService) {
+  constructor(tripService: TripService, options?: LocationRelayOptions) {
     this.#tripService = tripService;
+    this.#routesService = options?.routesService;
+    this.#etaRefreshCooldownMs = options?.etaRefreshCooldownMs ?? DEFAULT_ETA_REFRESH_COOLDOWN_MS;
+    this.#etaPeriodicRefreshMs = options?.etaPeriodicRefreshMs ?? DEFAULT_ETA_PERIODIC_REFRESH_MS;
+    this.#now = options?.now ?? (() => Date.now());
   }
 
   async add(socket: WebSocket, user: User): Promise<void> {
@@ -110,7 +137,7 @@ export class LocationRelay {
       return;
     }
     socket.on('message', (raw) => {
-      this.#onPassengerPosition(user, raw.toString()).catch(() => {});
+      this.#onPassengerMessage(user, raw.toString(), client).catch(() => {});
     });
     // Late joiners see the driver right away instead of waiting for the next update.
     for (const trip of await this.#tripService.activeTrips()) {
@@ -119,7 +146,16 @@ export class LocationRelay {
       if (last) send(client, last);
       const targetUserId = this.#target.get(trip.id);
       if (targetUserId !== undefined) {
-        sendNextPickup(client, targetUserId === user.id && isWaitingPassenger(trip, user));
+        const isNext = targetUserId === user.id && isWaitingPassenger(trip, user);
+        const cached = isNext ? this.#eta.get(trip.id) : undefined;
+        if (isNext && cached && cached.targetUserId === user.id) {
+          sendNextPickup(client, true, {
+            etaSeconds: cached.etaSeconds,
+            ageMs: Math.max(0, this.#now() - cached.computedAt.getTime()),
+          });
+        } else {
+          sendNextPickup(client, isNext);
+        }
       }
     }
   }
@@ -162,7 +198,10 @@ export class LocationRelay {
     const active = await this.#tripService.activeTrips();
     // Nothing is kept for trips that are over.
     for (const tripId of this.#last.keys()) {
-      if (!active.some((trip) => trip.id === tripId)) this.#last.delete(tripId);
+      if (!active.some((trip) => trip.id === tripId)) {
+        this.#last.delete(tripId);
+        this.#eta.delete(tripId);
+      }
     }
     const own = active.filter((trip) => drives(trip, driver));
     if (own.length === 0) {
@@ -180,6 +219,7 @@ export class LocationRelay {
           send(client, last);
         }
       }
+      this.#maybeRefreshEta(trip).catch(() => {});
     }
     return 'relayed';
   }
@@ -203,7 +243,10 @@ export class LocationRelay {
   async reportTarget(driver: User, targetUserId: string | null): Promise<void> {
     const active = await this.#tripService.activeTrips();
     for (const tripId of this.#target.keys()) {
-      if (!active.some((trip) => trip.id === tripId)) this.#target.delete(tripId);
+      if (!active.some((trip) => trip.id === tripId)) {
+        this.#target.delete(tripId);
+        this.#eta.delete(tripId);
+      }
     }
     const own = active.filter((trip) => drives(trip, driver));
     for (const trip of own) {
@@ -215,10 +258,14 @@ export class LocationRelay {
       const previous = this.#target.get(trip.id);
       if (previous === validTarget) continue;
       this.#target.set(trip.id, validTarget);
+      this.#eta.delete(trip.id);
       for (const client of this.#clients) {
         if (canSeeDriver(trip, client.user)) {
           sendNextPickup(client, validTarget === client.user.id);
         }
+      }
+      if (validTarget !== null) {
+        this.#refreshEta(trip, validTarget, { replyIfUnavailable: false }).catch(() => {});
       }
     }
   }
@@ -258,13 +305,122 @@ export class LocationRelay {
           sendPassengerPosition(client, trip.id, entry);
         }
       }
+      if (this.#target.get(trip.id) === passenger.id) {
+        this.#maybeRefreshEta(trip).catch(() => {});
+      }
     }
     return 'relayed';
   }
 
-  async #onPassengerPosition(passenger: User, raw: string): Promise<void> {
-    const parsed = passengerPositionMessage.safeParse(safeJson(raw));
-    if (parsed.success) await this.reportPassenger(passenger, parsed.data);
+  async #onPassengerMessage(passenger: User, raw: string, client: Client): Promise<void> {
+    const json = safeJson(raw);
+    const parsed = passengerPositionMessage.safeParse(json);
+    if (parsed.success) {
+      await this.reportPassenger(passenger, parsed.data);
+      return;
+    }
+    const requestEta = requestEtaMessage.safeParse(json);
+    if (requestEta.success) {
+      await this.#handleRequestEta(passenger, client);
+    }
+  }
+
+  async #maybeRefreshEta(trip: ActiveTrip): Promise<void> {
+    if (!this.#routesService?.enabled) return;
+    const targetUserId = this.#target.get(trip.id);
+    if (!targetUserId) return;
+    if (!this.#last.get(trip.id) || !this.#passengerLast.get(trip.id)?.get(targetUserId)) return;
+    const cached = this.#eta.get(trip.id);
+    if (
+      !cached ||
+      cached.targetUserId !== targetUserId ||
+      this.#now() - cached.computedAt.getTime() >= this.#etaPeriodicRefreshMs
+    ) {
+      await this.#refreshEta(trip, targetUserId, { replyIfUnavailable: false });
+    }
+  }
+
+  async #handleRequestEta(passenger: User, client: Client): Promise<void> {
+    const active = await this.#tripService.activeTrips();
+    const trip = active.find((t) => isWaitingPassenger(t, passenger) && this.#target.get(t.id) === passenger.id);
+    if (!trip) return;
+
+    const cooldownKey = `${trip.id}:${passenger.id}`;
+    const now = this.#now();
+    const lastRequested = this.#etaRequestedAt.get(cooldownKey);
+    if (lastRequested !== undefined && now - lastRequested < this.#etaRefreshCooldownMs) {
+      const cached = this.#eta.get(trip.id);
+      if (cached && cached.targetUserId === passenger.id) {
+        sendNextPickup(client, true, {
+          etaSeconds: cached.etaSeconds,
+          ageMs: Math.max(0, now - cached.computedAt.getTime()),
+        });
+      } else {
+        sendNextPickup(client, true, { etaSeconds: null });
+      }
+      return;
+    }
+
+    this.#etaRequestedAt.set(cooldownKey, now);
+    await this.#refreshEta(trip, passenger.id, { replyIfUnavailable: true, targetClient: client });
+  }
+
+  async #refreshEta(
+    trip: ActiveTrip,
+    targetUserId: string,
+    opts: { replyIfUnavailable: boolean; targetClient?: Client },
+  ): Promise<void> {
+    const driverPos = this.#last.get(trip.id);
+    const passengerPos = this.#passengerLast.get(trip.id)?.get(targetUserId);
+    if (!this.#routesService?.enabled || !driverPos || !passengerPos) {
+      if (opts.replyIfUnavailable && opts.targetClient) {
+        sendNextPickup(opts.targetClient, true, { etaSeconds: null });
+      }
+      return;
+    }
+
+    const inFlightKey = `${trip.id}:${targetUserId}`;
+    const existing = this.#etaInFlight.get(inFlightKey);
+    if (existing) {
+      await existing;
+      if (opts.replyIfUnavailable && opts.targetClient && this.#target.get(trip.id) === targetUserId) {
+        const cached = this.#eta.get(trip.id);
+        if (cached && cached.targetUserId === targetUserId) {
+          sendNextPickup(opts.targetClient, true, {
+            etaSeconds: cached.etaSeconds,
+            ageMs: Math.max(0, this.#now() - cached.computedAt.getTime()),
+          });
+        } else {
+          sendNextPickup(opts.targetClient, true, { etaSeconds: null });
+        }
+      }
+      return;
+    }
+
+    const pending = (async () => {
+      const res = await this.#routesService!.drivingRoute(driverPos, passengerPos);
+      if (this.#target.get(trip.id) !== targetUserId) return;
+      if (res.route) {
+        const entry: TripEta = {
+          targetUserId,
+          etaSeconds: Math.max(0, Math.round(res.route.durationSeconds)),
+          computedAt: new Date(this.#now()),
+        };
+        this.#eta.set(trip.id, entry);
+        for (const c of this.#clients) {
+          if (c.user.id === targetUserId && canSeeDriver(trip, c.user)) {
+            sendNextPickup(c, true, { etaSeconds: entry.etaSeconds, ageMs: 0 });
+          }
+        }
+      } else if (opts.replyIfUnavailable && opts.targetClient) {
+        sendNextPickup(opts.targetClient, true, { etaSeconds: null });
+      }
+    })().finally(() => {
+      this.#etaInFlight.delete(inFlightKey);
+    });
+
+    this.#etaInFlight.set(inFlightKey, pending);
+    await pending;
   }
 }
 
@@ -295,9 +451,23 @@ function sendPassengerPosition(client: Client, tripId: string, position: Passeng
   );
 }
 
-function sendNextPickup(client: Client, isNext: boolean): void {
+function sendNextPickup(
+  client: Client,
+  isNext: boolean,
+  eta?: { etaSeconds: number | null; ageMs?: number },
+): void {
   if (client.socket.readyState !== client.socket.OPEN) return;
-  client.socket.send(JSON.stringify({ type: 'next-pickup', isNext }));
+  if (!isNext || eta === undefined) {
+    client.socket.send(JSON.stringify({ type: 'next-pickup', isNext }));
+    return;
+  }
+  if (eta.etaSeconds === null) {
+    client.socket.send(JSON.stringify({ type: 'next-pickup', isNext: true, etaSeconds: null }));
+    return;
+  }
+  client.socket.send(
+    JSON.stringify({ type: 'next-pickup', isNext: true, etaSeconds: eta.etaSeconds, ageMs: eta.ageMs ?? 0 }),
+  );
 }
 
 function safeJson(raw: string): unknown {
@@ -315,9 +485,9 @@ function safeJson(raw: string): unknown {
  */
 export function registerLocationRoutes(
   app: FastifyInstance,
-  deps: { authenticate: (token: string) => Promise<User>; tripService: TripService },
+  deps: { authenticate: (token: string) => Promise<User>; tripService: TripService; routesService?: DrivingRouteService },
 ): void {
-  const relay = new LocationRelay(deps.tripService);
+  const relay = new LocationRelay(deps.tripService, { routesService: deps.routesService });
   relay.startHeartbeat();
 
   app.get('/ws/location', { websocket: true }, (socket) => {

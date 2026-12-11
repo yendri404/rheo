@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { wsUrl } from '../api/api-url';
 import { shouldEmitHeading } from '../location/heading';
 import type { LatLng } from '../map/proximity';
 import { isStale, measuredAt, SILENT_SOCKET_MS } from './driver-position';
+import type { ServerEtaUpdate } from './pickup-eta';
 
 /** `measuredAt`: when the position was true, on this phone's clock (see driver-position.ts). */
 export type DriverPosition = { lat: number; lng: number; heading: number | null; at: string; measuredAt: number };
@@ -30,7 +31,9 @@ export function useDriverLocation(
 ) {
   const [position, setPosition] = useState<DriverPosition | null>(null);
   const [isNext, setIsNext] = useState(false);
+  const [eta, setEta] = useState<ServerEtaUpdate | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const etaSeqRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const ownPositionRef = useRef<LatLng | null>(ownPosition);
@@ -45,6 +48,7 @@ export function useDriverLocation(
     if (!enabled) {
       setPosition(null);
       setIsNext(false);
+      setEta(null);
       socketRef.current = null;
       readyRef.current = false;
       return;
@@ -85,7 +89,21 @@ export function useDriverLocation(
         if (message.type === 'next-pickup') {
           attempt = 0;
           lastActivity = Date.now();
-          setIsNext(Boolean(message.isNext));
+          const next = Boolean(message.isNext);
+          setIsNext(next);
+          if (!next) {
+            setEta(null);
+          } else if ('etaSeconds' in message) {
+            const raw = message.etaSeconds;
+            const etaSeconds =
+              typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : null;
+            etaSeqRef.current += 1;
+            setEta({
+              etaSeconds,
+              measuredAt: measuredAt(message.ageMs, Date.now()),
+              seq: etaSeqRef.current,
+            });
+          }
           return;
         }
         if (message.type !== 'driver-position') return;
@@ -220,6 +238,12 @@ export function useDriverLocation(
     };
   }, [enabled]);
 
+  const requestEta = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || !readyRef.current || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'request-eta' }));
+  }, []);
+
   const stale = position !== null && isStale(position.measuredAt, now);
-  return { position, stale, isNext };
+  return { position, stale, isNext, eta, requestEta };
 }

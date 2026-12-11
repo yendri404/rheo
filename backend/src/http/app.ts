@@ -222,10 +222,11 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     socket.once('close', () => clearTimeout(timeout));
   });
 
-  registerLocationRoutes(app, { authenticate: userFromToken, tripService });
+  const routesService = deps.routesService ?? new DrivingRouteService({ enabled: false, store: new InMemoryRouteCacheStore() });
+  registerLocationRoutes(app, { authenticate: userFromToken, tripService, routesService });
   registerRoutingRoutes(app, {
     authenticate: userFromToken,
-    routesService: deps.routesService ?? new DrivingRouteService({ enabled: false, store: new InMemoryRouteCacheStore() }),
+    routesService,
     tripService,
   });
 

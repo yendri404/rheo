@@ -1,14 +1,12 @@
 import { Redirect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { PassengerState } from '../api/types';
 import { useDeviceHeading } from '../location/use-device-heading';
 import { DriverMap } from '../map/driver-map';
-import { formatDuration, trimRouteToDriver } from '../map/driving-route';
 import { useDriverProximity } from '../map/use-driver-proximity';
-import { useDrivingRoute } from '../map/use-driving-route';
 import { prepareLocalNotifications } from '../notifications/local';
 import { registerForPushNotifications } from '../notifications/push';
 import { useNotificationPrompt, useTripStartedNotification } from '../notifications/use-trip-notifications';
@@ -21,6 +19,7 @@ import { formatTime12h } from '../ui/format-time';
 import { motion } from '../ui/motion';
 import { PrimaryButton } from '../ui/primary-button';
 import { Greeting } from '../ui/greeting';
+import { NextPickupBanner } from '../ui/next-pickup-banner';
 import { RouteBanner } from '../ui/route-banner';
 import { ScreenLayout } from '../ui/screen-layout';
 import { colors, fonts } from '../ui/theme';
@@ -79,23 +78,6 @@ function PassengerScreen() {
     trip?.id ?? null,
   );
   const isNextPickup = waitingForPickup && driverLocation.isNext;
-  const etaTarget = useMemo(
-    () =>
-      isNextPickup && ownLocation.position
-        ? { userId: session.user.id, lat: ownLocation.position.lat, lng: ownLocation.position.lng }
-        : null,
-    [isNextPickup, ownLocation.position, session.user.id],
-  );
-  const { route: drivingRoute } = useDrivingRoute(
-    isNextPickup ? driverLocation.position : null,
-    etaTarget,
-    api.drivingRoute,
-  );
-  const etaLabel = useMemo(() => {
-    if (!isNextPickup || !drivingRoute || !driverLocation.position || driverLocation.stale) return null;
-    const remaining = trimRouteToDriver(drivingRoute, driverLocation.position);
-    return formatDuration(remaining.durationSeconds);
-  }, [isNextPickup, drivingRoute, driverLocation.position, driverLocation.stale]);
 
   const route = trip?.route ?? open?.route ?? state?.nextRoute ?? null;
 
@@ -195,11 +177,12 @@ function PassengerScreen() {
             </Animated.Text>
           </View>
           {isNextPickup && (
-            <Animated.View entering={motion.textEnter} style={styles.nextBanner}>
-              <Text style={styles.nextBannerText} numberOfLines={1}>
-                {etaLabel ? `Eres el próximo · Llega en ~${etaLabel}` : 'Eres el próximo'}
-              </Text>
-            </Animated.View>
+            <NextPickupBanner
+              eta={driverLocation.eta}
+              near={proximity.near}
+              stale={driverLocation.stale}
+              onRequestEta={driverLocation.requestEta}
+            />
           )}
           <Animated.View entering={motion.sheetEnter} style={styles.mapFill}>
             <DriverMap
@@ -302,21 +285,6 @@ const styles = StyleSheet.create({
   mapRouteTitle: { fontFamily: fonts.bold, fontSize: 17, color: colors.dark },
   mapStatus: { fontFamily: fonts.regular, fontSize: 13, color: colors.disabledText },
   mapStatusNear: { fontFamily: fonts.bold, color: colors.primary },
-  nextBanner: {
-    backgroundColor: 'rgba(45, 134, 101, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(45, 134, 101, 0.3)',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    marginBottom: 8,
-  },
-  nextBannerText: {
-    fontFamily: fonts.bold,
-    fontSize: 13,
-    color: colors.primary,
-    textAlign: 'center',
-  },
   mapFill: { flex: 1 },
   locationBanner: {
     backgroundColor: colors.accent,

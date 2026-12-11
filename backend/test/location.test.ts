@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { buildApp } from '../src/http/app.ts';
 import { LocationRelay } from '../src/location/location-relay.ts';
+import { DrivingRouteService } from '../src/routing/driving-route-service.ts';
+import { InMemoryRouteCacheStore } from '../src/routing/route-cache.ts';
 import type { TripService } from '../src/trips/trip-service.ts';
 import { appWorld } from './support.ts';
 
@@ -11,8 +13,8 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-async function setup() {
-  const base = await appWorld();
+async function setup(routesService?: DrivingRouteService) {
+  const base = await appWorld({ routesService });
   const { app, users, eureka, acme } = base;
   apps.push(app);
   // A second driver for each company, to check that positions never cross between trips.
@@ -421,5 +423,131 @@ describe('passenger location relay', () => {
     expect(betoWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: false });
 
     for (const ws of [driverWs, anaWs, betoWs, lateBetoWs]) ws.socket.terminate();
+  });
+});
+
+describe('pickup ETA relay', () => {
+  function mockRoutesService(options: { durationSeconds?: number; fail?: boolean } = {}) {
+    let calls = 0;
+    const service = new DrivingRouteService({
+      enabled: true,
+      valhallaUrl: '',
+      store: new InMemoryRouteCacheStore(),
+      fetchFn: async () => {
+        calls += 1;
+        if (options.fail) {
+          return new Response('unavailable', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            routes: [
+              {
+                distance: 1200,
+                duration: options.durationSeconds ?? 185,
+                geometry: {
+                  type: 'LineString',
+                  coordinates: [
+                    [-66.9, 10.5],
+                    [-66.911, 10.501],
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    return { service, calls: () => calls };
+  }
+
+  it('pushes ETA to the targeted passenger, replays it on reconnect, and respects request-eta cooldown', async () => {
+    const { service, calls } = mockRoutesService({ durationSeconds: 185 });
+    const { login, post, connect } = await setup(service);
+    const driver = await login('driver@test.dev');
+    const ana = await login('ana@test.dev');
+    const beto = await login('beto@test.dev');
+    const anaId = JSON.parse(Buffer.from(ana.split('.')[1]!, 'base64url').toString()).sub as string;
+    await post('/trips', driver);
+    await post('/trips/current/passengers', ana);
+    await post('/trips/current/passengers', beto);
+
+    const driverWs = await connect(driver);
+    const anaWs = await connect(ana);
+    const betoWs = await connect(beto);
+
+    send(driverWs.socket, position(10.5, -66.9));
+    send(anaWs.socket, { type: 'passenger-position', lat: 10.501, lng: -66.911 });
+    await settle();
+
+    send(driverWs.socket, { type: 'driver-target', userId: anaId });
+    await settle();
+
+    const anaPickupMessages = anaWs.messages.filter((m) => m.type === 'next-pickup');
+    expect(anaPickupMessages).toEqual([
+      { type: 'next-pickup', isNext: true },
+      { type: 'next-pickup', isNext: true, etaSeconds: 185, ageMs: 0 },
+    ]);
+    expect(betoWs.messages.filter((m) => m.type === 'next-pickup')).toEqual([{ type: 'next-pickup', isNext: false }]);
+    expect(calls()).toBe(1);
+
+    // Reconnecting targeted passenger receives replayed ETA with ageMs >= 0.
+    const lateAnaWs = await connect(ana);
+    expect(lateAnaWs.messages).toContainEqual({
+      type: 'next-pickup',
+      isNext: true,
+      etaSeconds: 185,
+      ageMs: expect.any(Number),
+    });
+
+    // Non-targeted passenger's request-eta is ignored.
+    const betoBefore = betoWs.messages.length;
+    send(betoWs.socket, { type: 'request-eta' });
+    await settle();
+    expect(betoWs.messages).toHaveLength(betoBefore);
+
+    // Targeted passenger's request-eta responds cleanly; second request within cooldown uses cached ETA without extra upstream calls.
+    send(anaWs.socket, { type: 'request-eta' });
+    await settle();
+    expect(calls()).toBe(1);
+    expect(anaWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: true, etaSeconds: 185, ageMs: 0 });
+
+    send(anaWs.socket, { type: 'request-eta' });
+    await settle();
+    expect(calls()).toBe(1);
+    expect(anaWs.messages.at(-1)).toEqual({
+      type: 'next-pickup',
+      isNext: true,
+      etaSeconds: 185,
+      ageMs: expect.any(Number),
+    });
+
+    for (const ws of [driverWs, anaWs, betoWs, lateAnaWs]) ws.socket.terminate();
+  });
+
+  it('replies with etaSeconds: null on request-eta when routing is unavailable', async () => {
+    const { service } = mockRoutesService({ fail: true });
+    const { login, post, connect } = await setup(service);
+    const driver = await login('driver@test.dev');
+    const ana = await login('ana@test.dev');
+    const anaId = JSON.parse(Buffer.from(ana.split('.')[1]!, 'base64url').toString()).sub as string;
+    await post('/trips', driver);
+    await post('/trips/current/passengers', ana);
+
+    const driverWs = await connect(driver);
+    const anaWs = await connect(ana);
+    send(driverWs.socket, position(10.5, -66.9));
+    send(anaWs.socket, { type: 'passenger-position', lat: 10.501, lng: -66.911 });
+    await settle();
+
+    send(driverWs.socket, { type: 'driver-target', userId: anaId });
+    await settle();
+
+    send(anaWs.socket, { type: 'request-eta' });
+    await settle();
+
+    expect(anaWs.messages.at(-1)).toEqual({ type: 'next-pickup', isNext: true, etaSeconds: null });
+    for (const ws of [driverWs, anaWs]) ws.socket.terminate();
   });
 });
