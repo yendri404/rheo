@@ -22,7 +22,35 @@ const MAP_HEIGHT = 320;
 const FIT_PADDING = { top: 64, bottom: 56, left: 44, right: 44 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_000;
+const FOCUS_ANIMATION_MS = 650;
 const CARACAS: [number, number] = [-66.9146, 10.5061];
+
+const SELF_LAYER_LAYOUT = {
+  'icon-image': [
+    'case',
+    ['==', ['get', 'hasHeading'], true],
+    MARKER_IMAGE_IDS.passenger,
+    MARKER_IMAGE_IDS.passengerDot,
+  ],
+  'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+  'icon-rotate': ['get', 'heading'],
+  'icon-rotation-alignment': 'map',
+  'icon-pitch-alignment': 'map',
+  'icon-anchor': 'center',
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+} as const;
+
+const DRIVER_LAYER_LAYOUT = {
+  'icon-image': MARKER_IMAGE_IDS.driver,
+  'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+  'icon-rotate': ['get', 'heading'],
+  'icon-rotation-alignment': 'map',
+  'icon-pitch-alignment': 'map',
+  'icon-anchor': 'center',
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+} as const;
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const MAP_IMAGES = {
@@ -57,6 +85,7 @@ export function NativeDriverMap({
   const [driverHeading, setDriverHeading] = useState<number>(0);
   const smoothDriverHeading = useSmoothedAngle(driverHeading, 250, reduceMotion) ?? 0;
   const frameRef = useRef<number | null>(null);
+  const animatingUntilRef = useRef(0);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const selfRef = useRef(self);
@@ -67,11 +96,17 @@ export function NativeDriverMap({
     setShown(point);
   }
 
-  function moveCamera(framing: Framing, duration: number) {
+  function moveCamera(framing: Framing, duration: number, easing: 'linear' | 'ease' = 'ease') {
     const camera = cameraRef.current;
     if (!camera) return;
-    if ('bounds' in framing) camera.fitBounds(framing.bounds, { padding: FIT_PADDING, duration, easing: 'linear' });
-    else camera.easeTo({ center: framing.center, zoom: framing.zoom, duration, easing: 'linear' });
+    if (easing === 'ease' && duration > 0) {
+      animatingUntilRef.current = Date.now() + duration;
+    }
+    if ('bounds' in framing) {
+      camera.fitBounds(framing.bounds, { padding: FIT_PADDING, duration, easing, bearing: 0 });
+    } else {
+      camera.easeTo({ center: framing.center, zoom: framing.zoom, bearing: 0, duration, easing });
+    }
   }
 
   // Glide the driver icon to each new fix; the camera follows with the same duration so both stay in step.
@@ -91,10 +126,14 @@ export function NativeDriverMap({
 
     if (!from || reduceMotion) {
       show(target);
-      if (followRef.current) moveCamera(framingFor(target, selfRef.current), 0);
+      if (followRef.current && Date.now() >= animatingUntilRef.current) {
+        moveCamera(framingFor(target, selfRef.current), 0, 'linear');
+      }
       return;
     }
-    if (followRef.current) moveCamera(framingFor(target, selfRef.current), GLIDE_MS);
+    if (followRef.current && Date.now() >= animatingUntilRef.current) {
+      moveCamera(framingFor(target, selfRef.current), GLIDE_MS, 'linear');
+    }
     const startedAt = Date.now();
     const step = () => {
       const t = Math.min(1, (Date.now() - startedAt) / GLIDE_MS);
@@ -111,14 +150,18 @@ export function NativeDriverMap({
   // Re-frame when the passenger moves (the driver may be standing still between two fixes) and once
   // the map is ready (camera moves sent before that were dropped).
   useEffect(() => {
-    if (ready && followRef.current && shownRef.current) {
-      moveCamera(framingFor(shownRef.current, self), reduceMotion ? 0 : 500);
+    if (!ready || !followRef.current || Date.now() < animatingUntilRef.current) return;
+    if (shownRef.current) {
+      moveCamera(framingFor(shownRef.current, self), reduceMotion ? 0 : 500, 'ease');
+    } else if (self) {
+      moveCamera({ center: [self.lng, self.lat], zoom: 15 }, reduceMotion ? 0 : 500, 'ease');
     }
   }, [self, reduceMotion, ready]);
 
   // Stable, so the memoized Map does not re-render on every glide frame.
   const onRegionWillChange = useCallback(({ nativeEvent }: { nativeEvent: { userInteraction: boolean } }) => {
     if (!nativeEvent.userInteraction) return;
+    animatingUntilRef.current = 0;
     followRef.current = false;
     setFollowing(false);
   }, []);
@@ -127,8 +170,12 @@ export function NativeDriverMap({
   function recenter() {
     followRef.current = true;
     setFollowing(true);
-    if (shownRef.current) moveCamera(framingFor(shownRef.current, selfRef.current), reduceMotion ? 0 : 500);
+    if (shownRef.current) {
+      moveCamera(framingFor(shownRef.current, selfRef.current), reduceMotion ? 0 : FOCUS_ANIMATION_MS, 'ease');
+    }
   }
+
+  const driverLayerPaint = useMemo(() => ({ 'icon-opacity': stale ? 0.45 : 1 }), [stale]);
 
   const selfGeoJson = useMemo(
     () =>
@@ -166,46 +213,12 @@ export function NativeDriverMap({
         <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
         {ready && (
           <GeoJSONSource id="self-source" data={selfGeoJson}>
-            <Layer
-              id="self-icon"
-              type="symbol"
-              layout={{
-                'icon-image': [
-                  'case',
-                  ['==', ['get', 'hasHeading'], true],
-                  MARKER_IMAGE_IDS.passenger,
-                  MARKER_IMAGE_IDS.passengerDot,
-                ],
-                'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
-                'icon-rotate': ['get', 'heading'],
-                'icon-rotation-alignment': 'map',
-                'icon-pitch-alignment': 'map',
-                'icon-anchor': 'center',
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-              }}
-            />
+            <Layer id="self-icon" type="symbol" layout={SELF_LAYER_LAYOUT as never} />
           </GeoJSONSource>
         )}
         {ready && (
           <GeoJSONSource id="driver-source" data={driverGeoJson}>
-            <Layer
-              id="driver-icon"
-              type="symbol"
-              layout={{
-                'icon-image': MARKER_IMAGE_IDS.driver,
-                'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
-                'icon-rotate': ['get', 'heading'],
-                'icon-rotation-alignment': 'map',
-                'icon-pitch-alignment': 'map',
-                'icon-anchor': 'center',
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-              }}
-              paint={{
-                'icon-opacity': stale ? 0.45 : 1,
-              }}
-            />
+            <Layer id="driver-icon" type="symbol" layout={DRIVER_LAYER_LAYOUT as never} paint={driverLayerPaint} />
           </GeoJSONSource>
         )}
       </Map>

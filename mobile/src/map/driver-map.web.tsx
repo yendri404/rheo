@@ -43,6 +43,12 @@ if (typeof window !== 'undefined') setWorkerUrl(new URL('/maplibre-gl-worker.mjs
 
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_000;
+const FOCUS_ANIMATION_MS = 650;
+
+type SourceSyncState = {
+  inFlight: boolean;
+  pending: GeoJSON.FeatureCollection<GeoJSON.Point> | null;
+};
 
 const SELF_SOURCE_ID = 'self-source';
 const SELF_LAYER_ID = 'self-icon';
@@ -80,14 +86,61 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
   const driverHeadingRef = useRef<number>(smoothDriverHeading);
   driverHeadingRef.current = smoothDriverHeading;
   const frameRef = useRef<number | null>(null);
+  const animatingUntilRef = useRef(0);
+  const selfSyncRef = useRef<SourceSyncState>({ inFlight: false, pending: null });
+  const driverSyncRef = useRef<SourceSyncState>({ inFlight: false, pending: null });
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
+
+  function pushSourceData(
+    map: MapLibreMap | null,
+    sourceId: string,
+    fc: GeoJSON.FeatureCollection<GeoJSON.Point>,
+    sync: SourceSyncState,
+  ) {
+    if (!map) return;
+    const source = map.getSource(sourceId) as GeoJSONSource | undefined;
+    if (!source) return;
+    if (sync.inFlight) {
+      sync.pending = fc;
+      return;
+    }
+    sync.inFlight = true;
+    sync.pending = null;
+    const result = source.setData(fc);
+    map.triggerRepaint();
+    Promise.resolve(result)
+      .catch(() => {})
+      .finally(() => {
+        sync.inFlight = false;
+        if (mapRef.current !== map) {
+          sync.pending = null;
+          return;
+        }
+        map.triggerRepaint();
+        if (sync.pending) {
+          const next = sync.pending;
+          sync.pending = null;
+          pushSourceData(map, sourceId, next, sync);
+        }
+      });
+  }
 
   function syncDriverSource(map: MapLibreMap | null, point: LatLng | null, heading: number) {
     const fc = singlePointGeoJson(point, { heading });
     driverGeoJsonRef.current = fc;
-    const source = map?.getSource(DRIVER_SOURCE_ID) as GeoJSONSource | undefined;
-    source?.setData(fc);
+    pushSourceData(map, DRIVER_SOURCE_ID, fc, driverSyncRef.current);
+  }
+
+  function easeToCamera(map: MapLibreMap, cam: ReturnType<typeof cameraFor>, duration = FOCUS_ANIMATION_MS) {
+    const ms = prefersReducedMotion() ? 0 : duration;
+    if (ms <= 0) {
+      animatingUntilRef.current = 0;
+      map.jumpTo({ ...cam, bearing: 0 });
+      return;
+    }
+    animatingUntilRef.current = performance.now() + ms;
+    map.easeTo({ ...cam, bearing: 0, duration: ms });
   }
 
   // Create the map once with GPU symbol layers (zero pan delay, native rotation & zoom scaling).
@@ -101,6 +154,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       zoom: ZOOM,
       pitch: 0,
       maxPitch: 0,
+      fadeDuration: 0,
       attributionControl: false,
     });
     map.touchPitch.disable();
@@ -155,14 +209,35 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
           },
         });
       }
+
+      selfSyncRef.current = { inFlight: false, pending: null };
+      driverSyncRef.current = { inFlight: false, pending: null };
+      pushSourceData(map, SELF_SOURCE_ID, selfGeoJsonRef.current, selfSyncRef.current);
+      pushSourceData(map, DRIVER_SOURCE_ID, driverGeoJsonRef.current, driverSyncRef.current);
+      map.triggerRepaint();
     });
     map.on('dragstart', () => {
+      animatingUntilRef.current = 0;
+      followRef.current = false;
+      setFollowing(false);
+    });
+    map.on('rotatestart', (event) => {
+      if (!event.originalEvent) return;
+      animatingUntilRef.current = 0;
+      followRef.current = false;
+      setFollowing(false);
+    });
+    map.on('zoomstart', (event) => {
+      if (!event.originalEvent) return;
+      animatingUntilRef.current = 0;
       followRef.current = false;
       setFollowing(false);
     });
     mapRef.current = map;
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      selfSyncRef.current = { inFlight: false, pending: null };
+      driverSyncRef.current = { inFlight: false, pending: null };
       map.remove();
       mapRef.current = null;
       shownRef.current = null;
@@ -194,7 +269,9 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     if (prefersReducedMotion()) {
       shownRef.current = target;
       syncDriverSource(map, target, driverHeadingRef.current);
-      if (followRef.current) map.jumpTo(cameraFor(map, target, selfPositionRef.current));
+      if (followRef.current && performance.now() >= animatingUntilRef.current) {
+        map.jumpTo({ ...cameraFor(map, target, selfPositionRef.current), bearing: 0 });
+      }
       return;
     }
     const startedAt = performance.now();
@@ -203,7 +280,9 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
       shownRef.current = point;
       syncDriverSource(map, point, driverHeadingRef.current);
-      if (followRef.current) map.jumpTo(cameraFor(map, point, selfPositionRef.current));
+      if (followRef.current && time >= animatingUntilRef.current) {
+        map.jumpTo({ ...cameraFor(map, point, selfPositionRef.current), bearing: 0 });
+      }
       frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
     };
     frameRef.current = requestAnimationFrame(step);
@@ -225,17 +304,17 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
       hasHeading: selfHeading !== null,
     });
     selfGeoJsonRef.current = fc;
-    const map = mapRef.current;
-    if (!map) return;
-    const source = map.getSource(SELF_SOURCE_ID) as GeoJSONSource | undefined;
-    source?.setData(fc);
+    pushSourceData(mapRef.current, SELF_SOURCE_ID, fc, selfSyncRef.current);
   }, [self, selfHeading]);
 
   // Re-frame when the passenger moves (not on every compass turn).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !self) return;
-    if (followRef.current && shownRef.current) map.jumpTo(cameraFor(map, shownRef.current, self));
+    if (followRef.current && performance.now() >= animatingUntilRef.current) {
+      if (shownRef.current) easeToCamera(map, cameraFor(map, shownRef.current, self), 500);
+      else easeToCamera(map, { center: self, zoom: ZOOM }, 500);
+    }
   }, [self]);
 
   // Dim the driver icon when the location is outdated.
@@ -249,7 +328,9 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     followRef.current = true;
     setFollowing(true);
     const map = mapRef.current;
-    if (map && shownRef.current) map.easeTo({ ...cameraFor(map, shownRef.current, selfPositionRef.current), duration: 500 });
+    if (map && shownRef.current) {
+      easeToCamera(map, cameraFor(map, shownRef.current, selfPositionRef.current), FOCUS_ANIMATION_MS);
+    }
   }
 
   return (
