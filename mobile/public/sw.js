@@ -1,10 +1,10 @@
 // Service worker for the Rheo web app (PWA).
-// - Only same-origin GET requests are handled; the API lives on another origin and is never cached.
+// - Only same-origin PWA GET requests are handled; API (/api/*), /admin, and /health are never cached.
 // - Page navigations are network-first, falling back to the cached app shell when offline.
 // - Hashed build assets under /_expo/static/ are immutable, so they are served cache-first.
 // - Other same-origin files (icons, manifest, map worker) are network-first with a cache fallback.
 // Bump CACHE_VERSION to drop every old cache on the next activation.
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const CACHE_NAME = `rheo-${CACHE_VERSION}`;
 const APP_SHELL = '/';
 const PRECACHE = [APP_SHELL, '/manifest.json', '/icon-192.png', '/icon-512.png', '/badge-96.png'];
@@ -32,6 +32,15 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/') ||
+    url.pathname === '/health'
+  ) {
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(networkFirst(request, APP_SHELL));

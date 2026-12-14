@@ -2,20 +2,35 @@
 	admin off
 }
 
-# SITE_ADDRESS defaults to plain HTTP on :80 (put your own TLS proxy in front).
-# Set it to a domain (e.g. app.example.com) and Caddy gets a Let's Encrypt certificate by itself.
+# SITE_ADDRESS defaults to plain HTTP on :80 (put your own TLS proxy / Cloudflare Tunnel in front).
+# Set it to a domain (e.g. rheo.example.com) and Caddy obtains a Let's Encrypt certificate automatically.
 {$SITE_ADDRESS::80} {
-	root * /srv
 	encode zstd gzip
 
-	# Hashed build output never changes; everything else (index.html, sw.js, manifest) must revalidate
-	# so a new deploy reaches installed PWAs.
-	@immutable path /_expo/static/*
-	header @immutable Cache-Control "public, max-age=31536000, immutable"
-	@mutable not path /_expo/static/*
-	header @mutable Cache-Control "no-cache"
+	# Backend API + WebSockets under /api/* (strips /api before forwarding to the agnostic API service).
+	handle_path /api/* {
+		reverse_proxy {$API_UPSTREAM:api:3000}
+	}
 
-	# Single-page app: unknown paths load the app shell and Expo Router takes over.
-	try_files {path} /index.html
-	file_server
+	# Admin panel (/admin, /admin/*) and healthcheck, served by the API on the same origin.
+	@api_passthrough path /admin /admin/* /health
+	handle @api_passthrough {
+		reverse_proxy {$API_UPSTREAM:api:3000}
+	}
+
+	# Web app (PWA) static files.
+	handle {
+		root * /srv
+
+		# Hashed build output never changes; everything else (index.html, sw.js, manifest) must revalidate
+		# so a new deploy reaches installed PWAs.
+		@immutable path /_expo/static/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@mutable not path /_expo/static/*
+		header @mutable Cache-Control "no-cache"
+
+		# Single-page app: unknown paths load the app shell and Expo Router takes over.
+		try_files {path} /index.html
+		file_server
+	}
 }

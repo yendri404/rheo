@@ -1,5 +1,5 @@
 import { secureStorage } from '../session/secure-storage';
-import { normalizeApiUrl } from './normalize-api-url';
+import { normalizeApiUrl, resolveWsUrl } from './normalize-api-url';
 
 /**
  * Internal test builds only (EXPO_PUBLIC_DEBUG_API=true): the API address can be changed from
@@ -7,8 +7,11 @@ import { normalizeApiUrl } from './normalize-api-url';
  */
 export const DEBUG_API = process.env.EXPO_PUBLIC_DEBUG_API === 'true';
 
-/** Set EXPO_PUBLIC_API_URL to your machine's LAN IP when testing on a physical phone. */
-export const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+/**
+ * Base API URL baked in at build time.
+ * Accepts either a full URL (e.g. `https://api.example.com`) or a same-origin path prefix (e.g. `/api`).
+ */
+export const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 
 const STORAGE_KEY = 'debug-api-url';
 
@@ -22,7 +25,8 @@ export function apiUrl(): string {
 
 /** WebSocket address for a path such as `/ws`. */
 export function wsUrl(path: string): string {
-  return `${current.replace(/^http/, 'ws')}${path}`;
+  const location = (globalThis as { location?: { protocol?: string; host?: string } }).location;
+  return resolveWsUrl(current, path, location);
 }
 
 /**

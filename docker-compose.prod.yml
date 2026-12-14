@@ -1,8 +1,8 @@
-# Production: pulls the prebuilt image (see .github/workflows/docker.yml) instead of building,
-# and keeps Postgres private. Put a TLS reverse proxy (Caddy, nginx, your PaaS) in front of port 3000.
+# Production stack using the prebuilt API image (see .github/workflows/docker.yml) + self-hosted Web PWA.
+# Keeps Postgres and the API private on the Docker network; Caddy handles HTTP/HTTPS and proxies /api/* and /admin.
 #
 #   API_IMAGE=ghcr.io/yendri404/rheo-api:main JWT_SECRET=... POSTGRES_PASSWORD=... \
-#     docker compose -f docker-compose.prod.yml up -d
+#     SITE_ADDRESS=rheo.example.com docker compose -f docker-compose.prod.yml up -d --build
 services:
   db:
     image: postgres:17-alpine
@@ -30,10 +30,39 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@rheo.app}
+      REMINDER_ENABLED: ${REMINDER_ENABLED:-true}
+      REMINDER_TIME: ${REMINDER_TIME:-06:30}
+      REMINDER_TIMEZONE: ${REMINDER_TIMEZONE:-America/Caracas}
+      ROUTING_ENABLED: ${ROUTING_ENABLED:-true}
+      OSRM_BASE_URL: ${OSRM_BASE_URL:-}
+      VALHALLA_URL: ${VALHALLA_URL:-}
+      ROUTES_CACHE_TTL_MINUTES: ${ROUTES_CACHE_TTL_MINUTES:-60}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       PORT: 3000
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web/Dockerfile
+      args:
+        EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-/api}
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      API_UPSTREAM: ${API_UPSTREAM:-api:3000}
     ports:
-      - "3000:3000"
+      - "${WEB_PORT:-80}:80"
+      - "${WEB_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
 
 volumes:
   db-data:
+  caddy-data:
+  caddy-config:

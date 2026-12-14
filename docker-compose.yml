@@ -1,3 +1,15 @@
+# Unified self-hosting & local stack (Postgres + API + Web PWA behind Caddy).
+# Internally api and web remain completely agnostic; Caddy exposes everything on one origin:
+#   /         -> Web App (PWA)
+#   /admin    -> Admin panel (when ADMIN_PASSWORD is set)
+#   /api/*    -> Backend REST API & WebSockets
+#   /health   -> Healthcheck
+#
+# Start everything with a single command:
+#   docker compose up -d --build
+#
+# Defaults to plain HTTP on port 80 (WEB_PORT). Set SITE_ADDRESS=rheo.example.com in .env
+# for automatic Let's Encrypt HTTPS, or leave SITE_ADDRESS=:80 behind your own TLS proxy / Cloudflare Tunnel.
 services:
   db:
     image: postgres:17-alpine
@@ -27,13 +39,42 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       # Admin panel at /admin. Leave empty to disable the panel (12+ characters when set).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@rheo.app}
+      REMINDER_ENABLED: ${REMINDER_ENABLED:-true}
+      REMINDER_TIME: ${REMINDER_TIME:-06:30}
+      REMINDER_TIMEZONE: ${REMINDER_TIMEZONE:-America/Caracas}
       ROUTING_ENABLED: ${ROUTING_ENABLED:-true}
       OSRM_BASE_URL: ${OSRM_BASE_URL:-}
       VALHALLA_URL: ${VALHALLA_URL:-}
       ROUTES_CACHE_TTL_MINUTES: ${ROUTES_CACHE_TTL_MINUTES:-60}
       PORT: 3000
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web/Dockerfile
+      args:
+        EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-/api}
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      API_UPSTREAM: ${API_UPSTREAM:-api:3000}
+    ports:
+      - "${WEB_PORT:-80}:80"
+      - "${WEB_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
 
 volumes:
   db-data:
+  caddy-data:
+  caddy-config:
