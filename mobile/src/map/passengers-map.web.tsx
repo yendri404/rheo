@@ -8,6 +8,12 @@ import { createDrivingHeadingTracker } from '../location/driving-heading';
 import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
+import {
+  createCameraTransition,
+  stepCameraTransition,
+  type CameraPose,
+  type LinearGlide,
+} from './camera-transition';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import {
   CLOSE_UP_ZOOM,
@@ -50,7 +56,6 @@ const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
-const ZERO_PADDING: FitPadding = { top: 0, bottom: 0, left: 0, right: 0 };
 
 type FocusMode = 'all' | 'selected';
 
@@ -154,7 +159,10 @@ export function PassengersMap({
   effectiveDriverHeadingRef.current = smoothDriverHeading;
   const driverGeoJsonRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>(EMPTY_FEATURE_COLLECTION);
   const frameRef = useRef<number | null>(null);
-  const animatingUntilRef = useRef(0);
+  const glideRef = useRef<LinearGlide | null>(null);
+  const lastGlideTickRef = useRef<number>(-1);
+  const transitionFrameRef = useRef<number | null>(null);
+  const cameraTransitionActiveRef = useRef(false);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const focusModeRef = useRef<FocusMode>('all');
@@ -313,6 +321,8 @@ export function PassengersMap({
     [routeSnappedPosition, streetSnap],
   );
   const displayDriverPosition = effectiveSnappedPosition ?? driverPosition;
+  const displayDriverPositionRef = useRef(displayDriverPosition);
+  displayDriverPositionRef.current = displayDriverPosition;
   const onRoutePoseChangeRef = useRef(onRoutePoseChange);
   onRoutePoseChangeRef.current = onRoutePoseChange;
   const onTargetPassengerChangeRef = useRef(onTargetPassengerChange);
@@ -429,20 +439,107 @@ export function PassengersMap({
     source?.setData(fc);
   }
 
-  function easeToCamera(map: MapLibreMap, cam: ReturnType<typeof cameraFor>, duration = FOCUS_ANIMATION_MS) {
-    if (!cam) return;
-    const ms = prefersReducedMotion() ? 0 : duration;
-    if (ms <= 0) {
-      animatingUntilRef.current = 0;
-      map.jumpTo(cam);
-      return;
+  function advanceDriverGlide(now: number) {
+    const glide = glideRef.current;
+    if (!glide || lastGlideTickRef.current === now) return;
+    lastGlideTickRef.current = now;
+    const t = Math.min(1, Math.max(0, (now - glide.startedAt) / glide.durationMs));
+    const point: LatLng = {
+      lng: glide.from.lng + (glide.target.lng - glide.from.lng) * t,
+      lat: glide.from.lat + (glide.target.lat - glide.from.lat) * t,
+    };
+    shownRef.current = point;
+    const nextHeading = resolveDriverHeading(point);
+    setTargetDriverHeading(nextHeading);
+    syncDriverSource(mapRef.current, point, effectiveDriverHeadingRef.current);
+    if (t >= 1) glideRef.current = null;
+  }
+
+  function cancelCameraTransition() {
+    if (transitionFrameRef.current !== null) {
+      cancelAnimationFrame(transitionFrameRef.current);
+      transitionFrameRef.current = null;
     }
-    animatingUntilRef.current = performance.now() + ms;
-    map.easeTo({ ...cam, duration: ms });
+    cameraTransitionActiveRef.current = false;
   }
 
   function currentCameraBearing(point: LatLng | null): number {
     return alignToRouteRef.current ? resolveDriverHeading(point) : 0;
+  }
+
+  function liveCameraTarget(map: MapLibreMap, mode = focusModeRef.current, activeSelectedUserId = selectedUserIdRef.current): CameraPose | null {
+    const anchor = shownRef.current ?? displayDriverPositionRef.current ?? driverPositionRef.current;
+    const bearing = alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0;
+    return cameraFor(
+      map,
+      anchor,
+      passengersRef.current,
+      mode,
+      activeSelectedUserId,
+      paddingByModeRef.current[mode],
+      bearing,
+      alignToRouteRef.current,
+      navPaddingRef.current,
+    );
+  }
+
+  function startCameraTransition(
+    map: MapLibreMap,
+    getTarget: () => CameraPose | null,
+    duration = FOCUS_ANIMATION_MS,
+    initialBearingOverride?: number,
+  ) {
+    cancelCameraTransition();
+    map.stop();
+    const initialTarget = getTarget();
+    if (!initialTarget) return;
+    const ms = prefersReducedMotion() ? 0 : duration;
+    if (ms <= 0) {
+      map.jumpTo({
+        ...initialTarget,
+        bearing: initialBearingOverride ?? initialTarget.bearing,
+      });
+      return;
+    }
+    const currentCenter = map.getCenter();
+    const currentPadding = map.getPadding();
+    const startPose: CameraPose = {
+      center: { lng: currentCenter.lng, lat: currentCenter.lat },
+      zoom: map.getZoom(),
+      bearing: map.getBearing(),
+      padding: {
+        top: currentPadding.top ?? 0,
+        bottom: currentPadding.bottom ?? 0,
+        left: currentPadding.left ?? 0,
+        right: currentPadding.right ?? 0,
+      },
+    };
+    const startedAt = performance.now();
+    const transition = createCameraTransition(startPose, initialTarget, startedAt, ms);
+    cameraTransitionActiveRef.current = true;
+
+    const tick = (now: number) => {
+      if (!cameraTransitionActiveRef.current || mapRef.current !== map) {
+        transitionFrameRef.current = null;
+        return;
+      }
+      // Advance the driver marker first so the camera targets the exact same sub-frame position.
+      advanceDriverGlide(now);
+      const liveTarget = getTarget();
+      if (!liveTarget) {
+        cancelCameraTransition();
+        return;
+      }
+      const { pose, done } = stepCameraTransition(transition, liveTarget, now);
+      map.jumpTo(pose);
+      if (done) {
+        transitionFrameRef.current = null;
+        cameraTransitionActiveRef.current = false;
+      } else {
+        transitionFrameRef.current = requestAnimationFrame(tick);
+      }
+    };
+    transitionFrameRef.current = requestAnimationFrame(tick);
   }
 
   function applyFocus(mode: FocusMode, nextSelectedUserId: string | null) {
@@ -454,19 +551,7 @@ export function PassengersMap({
     setFollowing(true);
     const map = mapRef.current;
     if (!map) return;
-    const anchor = shownRef.current ?? driverPosition;
-    const cam = cameraFor(
-      map,
-      anchor,
-      passengersRef.current,
-      mode,
-      nextSelectedUserId,
-      paddingByModeRef.current[mode],
-      currentCameraBearing(anchor),
-      alignToRouteRef.current,
-      navPaddingRef.current,
-    );
-    easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+    startCameraTransition(map, () => liveCameraTarget(map, mode, nextSelectedUserId), FOCUS_ANIMATION_MS);
   }
 
   function toggleRouteAlignment() {
@@ -481,26 +566,17 @@ export function PassengersMap({
     const nextHeading = resolveDriverHeading(anchor);
     setTargetDriverHeading(nextHeading);
     const nextBearing = next ? nextHeading : 0;
-    const cam = cameraFor(
-      map,
-      anchor,
-      passengersRef.current,
-      focusModeRef.current,
-      selectedUserIdRef.current,
-      paddingByModeRef.current[focusModeRef.current],
-      nextBearing,
-      next,
-      navPaddingRef.current,
-    );
-    if (cam) {
-      easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+    const getTarget = () => liveCameraTarget(map);
+    if (getTarget()) {
+      if (prefersReducedMotion()) {
+        effectiveDriverHeadingRef.current = nextHeading;
+      }
+      startCameraTransition(map, getTarget, FOCUS_ANIMATION_MS, nextBearing);
     } else {
+      cancelCameraTransition();
       const ms = prefersReducedMotion() ? 0 : FOCUS_ANIMATION_MS;
       if (ms <= 0) map.setBearing(nextBearing);
-      else {
-        animatingUntilRef.current = performance.now() + ms;
-        map.easeTo({ bearing: nextBearing, duration: ms });
-      }
+      else map.easeTo({ bearing: nextBearing, duration: ms });
     }
   }
 
@@ -661,17 +737,25 @@ export function PassengersMap({
       }
     });
     map.on('dragstart', () => {
+      cancelCameraTransition();
       followRef.current = false;
       setFollowing(false);
     });
     map.on('rotatestart', (event) => {
       if (!event.originalEvent) return;
+      cancelCameraTransition();
       followRef.current = false;
       setFollowing(false);
       if (alignToRouteRef.current) {
         alignToRouteRef.current = false;
         setAlignToRoute(false);
       }
+    });
+    map.on('zoomstart', (event) => {
+      if (!event.originalEvent) return;
+      cancelCameraTransition();
+      followRef.current = false;
+      setFollowing(false);
     });
     map.on('idle', () => {
       if (
@@ -689,6 +773,8 @@ export function PassengersMap({
     mapRef.current = map;
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      cancelCameraTransition();
+      glideRef.current = null;
       map.remove();
       mapRef.current = null;
       shownRef.current = null;
@@ -734,12 +820,13 @@ export function PassengersMap({
 
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     if (prefersReducedMotion()) {
+      glideRef.current = null;
       shownRef.current = target;
       const nextHeading = resolveDriverHeading(target);
       effectiveDriverHeadingRef.current = nextHeading;
       setTargetDriverHeading(nextHeading);
       syncDriverSource(map, target, nextHeading);
-      if (followRef.current) {
+      if (followRef.current && !cameraTransitionActiveRef.current) {
         const cam = cameraFor(
           map,
           target,
@@ -756,14 +843,12 @@ export function PassengersMap({
       return;
     }
     const startedAt = performance.now();
+    glideRef.current = { from, target, startedAt, durationMs: GLIDE_MS };
+    lastGlideTickRef.current = -1;
     const step = (time: number) => {
-      const t = Math.min(1, (time - startedAt) / GLIDE_MS);
-      const point: LatLng = { lng: from.lng + (target.lng - from.lng) * t, lat: from.lat + (target.lat - from.lat) * t };
-      shownRef.current = point;
-      const nextHeading = resolveDriverHeading(point);
-      setTargetDriverHeading(nextHeading);
-      syncDriverSource(map, point, effectiveDriverHeadingRef.current);
-      if (followRef.current && time >= animatingUntilRef.current) {
+      advanceDriverGlide(time);
+      const point = shownRef.current;
+      if (followRef.current && !cameraTransitionActiveRef.current && point) {
         const cam = cameraFor(
           map,
           point,
@@ -777,7 +862,7 @@ export function PassengersMap({
         );
         if (cam) map.jumpTo(cam);
       }
-      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
+      frameRef.current = glideRef.current !== null ? requestAnimationFrame(step) : null;
     };
     frameRef.current = requestAnimationFrame(step);
   }, [displayDriverPosition]);
@@ -795,7 +880,7 @@ export function PassengersMap({
     const map = mapRef.current;
     if (!map || !shownRef.current) return;
     syncDriverSource(map, shownRef.current, smoothDriverHeading);
-    if (alignToRouteRef.current && performance.now() >= animatingUntilRef.current) {
+    if (alignToRouteRef.current && !cameraTransitionActiveRef.current) {
       map.setBearing(smoothDriverHeading);
     }
   }, [smoothDriverHeading]);
@@ -808,19 +893,7 @@ export function PassengersMap({
       setSelectedUserId(null);
       const map = mapRef.current;
       if (map && followRef.current) {
-        const anchor = shownRef.current ?? driverPosition;
-        const cam = cameraFor(
-          map,
-          anchor,
-          passengers,
-          focusModeRef.current,
-          null,
-          paddingByModeRef.current[focusModeRef.current],
-          currentCameraBearing(anchor),
-          alignToRouteRef.current,
-          navPaddingRef.current,
-        );
-        easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+        startCameraTransition(map, () => liveCameraTarget(map, focusModeRef.current, null), FOCUS_ANIMATION_MS);
       }
     }
   }, [passengers, selectedUserId]);
@@ -844,41 +917,19 @@ export function PassengersMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !drivingRoute || !alignToRouteRef.current) return;
-    const anchor = effectiveSnappedPosition ?? shownRef.current ?? driverPosition;
+    const anchor = shownRef.current ?? effectiveSnappedPosition ?? driverPosition;
     if (!anchor) return;
     followRef.current = true;
     setFollowing(true);
     const nextHeading = resolveDriverHeading(anchor);
     setTargetDriverHeading(nextHeading);
-    const cam = cameraFor(
-      map,
-      anchor,
-      passengersRef.current,
-      focusModeRef.current,
-      selectedUserIdRef.current,
-      paddingByModeRef.current[focusModeRef.current],
-      nextHeading,
-      true,
-      navPaddingRef.current,
-    );
-    easeToCamera(map, cam, FOCUS_ANIMATION_MS);
+    startCameraTransition(map, () => liveCameraTarget(map), FOCUS_ANIMATION_MS, nextHeading);
   }, [drivingRoute, routeTargetUserId]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !followRef.current || alignToRouteRef.current) return;
-    const cam = cameraFor(
-      map,
-      shownRef.current,
-      passengers,
-      focusModeRef.current,
-      selectedUserIdRef.current,
-      paddingByModeRef.current[focusModeRef.current],
-      currentCameraBearing(shownRef.current),
-      alignToRouteRef.current,
-      navPaddingRef.current,
-    );
-    easeToCamera(map, cam, 500);
+    startCameraTransition(map, () => liveCameraTarget(map), 500);
   }, [passengers]);
 
   const hasAnyPosition = driverPosition !== null || passengers.length > 0;

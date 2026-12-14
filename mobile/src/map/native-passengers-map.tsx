@@ -8,6 +8,7 @@ import { createDrivingHeadingTracker } from '../location/driving-heading';
 import { useSmoothedAngle, useSmoothedHeadingMap } from '../location/use-smoothed-heading';
 import { CompassButton } from '../ui/compass-button';
 import { colors, fonts } from '../ui/theme';
+import { predictGlidePosition, type LinearGlide } from './camera-transition';
 import { formatDuration, routeBearingAtPosition, routeToGeoJson, snapPositionToRoute, trimRouteToDriver } from './driving-route';
 import {
   framingFor,
@@ -96,8 +97,15 @@ export function NativePassengersMap({
   const [shown, setShown] = useState<LatLng | null>(null);
   const shownRef = useRef<LatLng | null>(null);
   const [movementHeading, setMovementHeading] = useState<number>(0);
+  const movementHeadingRef = useRef(0);
+  const driverHeadingRef = useRef(driverHeading);
+  driverHeadingRef.current = driverHeading;
   const frameRef = useRef<number | null>(null);
+  const glideRef = useRef<LinearGlide | null>(null);
   const animatingUntilRef = useRef(0);
+  const transitionEndAtRef = useRef(0);
+  const transitionModeRef = useRef<FocusMode>('all');
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const followRef = useRef(true);
   const [following, setFollowing] = useState(true);
   const focusModeRef = useRef<FocusMode>('all');
@@ -182,6 +190,8 @@ export function NativePassengersMap({
     [selectedPassenger],
   );
   const { route: drivingRoute, targetUserId: routeTargetUserId } = useDrivingRoute(driverPosition, routeTarget, fetchRoute);
+  const drivingRouteRef = useRef(drivingRoute);
+  drivingRouteRef.current = drivingRoute;
   const routeSnappedPosition = useMemo(
     () => snapPositionToRoute(drivingRoute, driverPosition),
     [drivingRoute, driverPosition],
@@ -261,6 +271,37 @@ export function NativePassengersMap({
     [routeSnappedPosition, streetSnap],
   );
   const displayDriverPosition = effectiveSnappedPosition ?? driverPosition;
+  const displayDriverPositionRef = useRef(displayDriverPosition);
+  displayDriverPositionRef.current = displayDriverPosition;
+
+  function resolveDriverHeadingFor(point: LatLng | null, aligned: boolean): number {
+    const routeHeading = routeBearingAtPosition(drivingRouteRef.current, point);
+    const streetHeading =
+      streetSnapRef.current && drivingHeadingRef.current.travelHeading() !== null
+        ? streetSnapRef.current.roadBearing
+        : null;
+    return drivingHeadingRef.current.resolve({
+      routeRoadHeading: routeHeading,
+      streetRoadHeading: streetHeading,
+      alignToRoute: aligned,
+      rawCompass: driverHeadingRef.current,
+      movementHeading: movementHeadingRef.current,
+      nowMs: Date.now(),
+    }).heading;
+  }
+
+  function clearTransitionTimer() {
+    if (transitionTimerRef.current !== null) {
+      clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+  }
+
+  function cancelCameraTransition() {
+    clearTransitionTimer();
+    transitionEndAtRef.current = 0;
+    animatingUntilRef.current = 0;
+  }
 
   function framingForMode(
     driver: LatLng | null,
@@ -288,6 +329,7 @@ export function NativePassengersMap({
     duration: number,
     easing: 'linear' | 'ease' = 'ease',
     mode: FocusMode = focusModeRef.current,
+    bearingOverride?: number,
   ) {
     const camera = cameraRef.current;
     if (!camera || !framing) return;
@@ -295,12 +337,64 @@ export function NativePassengersMap({
       animatingUntilRef.current = Date.now() + duration;
     }
     const padding = alignToRouteRef.current ? navPaddingRef.current : paddingByModeRef.current[mode];
-    const bearing = alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0;
+    const bearing = bearingOverride ?? (alignToRouteRef.current ? effectiveDriverHeadingRef.current : 0);
     if ('bounds' in framing) {
       camera.fitBounds(framing.bounds, { padding, duration, easing, bearing });
     } else {
       camera.easeTo({ center: framing.center, zoom: framing.zoom, bearing, padding, duration, easing });
     }
+  }
+
+  function startCameraTransition(
+    duration: number,
+    mode: FocusMode = focusModeRef.current,
+    activeSelectedUserId: string | null = selectedUserIdRef.current,
+    bearingOverride?: number,
+  ): boolean {
+    clearTransitionTimer();
+    const fallback = shownRef.current ?? displayDriverPositionRef.current ?? driverPositionRef.current;
+    if (duration <= 0) {
+      transitionEndAtRef.current = 0;
+      animatingUntilRef.current = 0;
+      const framing = framingForMode(fallback, passengersRef.current, mode, activeSelectedUserId);
+      if (!framing) return false;
+      moveCamera(framing, 0, 'linear', mode, bearingOverride);
+      return true;
+    }
+    const now = Date.now();
+    const endAt = now + duration;
+    // Aim the easeTo directly at where the gliding driver marker will be when the zoom finishes.
+    const predictedAnchor = predictGlidePosition(glideRef.current, endAt, fallback);
+    const framing = framingForMode(predictedAnchor, passengersRef.current, mode, activeSelectedUserId);
+    if (!framing) return false;
+    const targetBearing =
+      bearingOverride ?? (alignToRouteRef.current ? resolveDriverHeadingFor(predictedAnchor, true) : 0);
+    transitionEndAtRef.current = endAt;
+    transitionModeRef.current = mode;
+    moveCamera(framing, duration, 'ease', mode, targetBearing);
+    transitionTimerRef.current = setTimeout(() => {
+      transitionTimerRef.current = null;
+      transitionEndAtRef.current = 0;
+      animatingUntilRef.current = 0;
+      if (!followRef.current || !readyRef.current) return;
+      const glide = glideRef.current;
+      if (!glide) return;
+      const remaining = glide.startedAt + glide.durationMs - Date.now();
+      if (remaining > 16) {
+        moveCamera(
+          framingForMode(glide.target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
+          remaining,
+          'linear',
+        );
+      } else {
+        moveCamera(
+          framingForMode(shownRef.current ?? glide.target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
+          0,
+          'linear',
+        );
+      }
+    }, duration);
+    return true;
   }
 
   useEffect(() => {
@@ -309,35 +403,62 @@ export function NativePassengersMap({
     const from = shownRef.current;
     if (from) {
       const movedBearing = bearingDegrees(from, target);
-      if (movedBearing !== null) setMovementHeading(movedBearing);
+      if (movedBearing !== null) {
+        movementHeadingRef.current = movedBearing;
+        setMovementHeading(movedBearing);
+      }
     }
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
 
     if (!from || reduceMotion) {
+      glideRef.current = null;
       show(target);
-      if (followRef.current) {
+      if (followRef.current && Date.now() >= animatingUntilRef.current) {
         moveCamera(framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current), 0, 'linear');
       }
       return;
     }
-    if (followRef.current && Date.now() >= animatingUntilRef.current) {
-      moveCamera(
-        framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
-        GLIDE_MS,
-        'linear',
-      );
-    }
     const startedAt = Date.now();
+    glideRef.current = { from, target, startedAt, durationMs: GLIDE_MS };
+    if (followRef.current) {
+      const remainingTransition = transitionEndAtRef.current - startedAt;
+      if (remainingTransition > 50) {
+        // A zoom/focus transition is still running: retarget it smoothly to where the new glide
+        // will be at transition end so the camera finishes right on the moving driver.
+        const predicted = predictGlidePosition(glideRef.current, transitionEndAtRef.current, target);
+        const targetBearing = alignToRouteRef.current ? resolveDriverHeadingFor(predicted, true) : 0;
+        moveCamera(
+          framingForMode(predicted, passengersRef.current, transitionModeRef.current, selectedUserIdRef.current),
+          remainingTransition,
+          'ease',
+          transitionModeRef.current,
+          targetBearing,
+        );
+      } else if (startedAt >= animatingUntilRef.current) {
+        moveCamera(
+          framingForMode(target, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
+          GLIDE_MS,
+          'linear',
+        );
+      }
+    }
     const step = () => {
       const t = Math.min(1, (Date.now() - startedAt) / GLIDE_MS);
       show({ lat: from.lat + (target.lat - from.lat) * t, lng: from.lng + (target.lng - from.lng) * t });
-      frameRef.current = t < 1 ? requestAnimationFrame(step) : null;
+      if (t < 1) {
+        frameRef.current = requestAnimationFrame(step);
+      } else {
+        glideRef.current = null;
+        frameRef.current = null;
+      }
     };
     frameRef.current = requestAnimationFrame(step);
   }, [displayDriverPosition, reduceMotion]);
 
   useEffect(() => () => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    cancelCameraTransition();
+    glideRef.current = null;
   }, []);
 
   // Once the selected passenger is picked up, clear the manual selection so the route
@@ -347,11 +468,7 @@ export function NativePassengersMap({
       selectedUserIdRef.current = null;
       setSelectedUserId(null);
       if (ready && followRef.current) {
-        moveCamera(
-          framingForMode(shownRef.current ?? driverPosition, passengers, focusModeRef.current, null),
-          reduceMotion ? 0 : FOCUS_ANIMATION_MS,
-          'ease',
-        );
+        startCameraTransition(reduceMotion ? 0 : FOCUS_ANIMATION_MS, focusModeRef.current, null);
       }
     }
   }, [passengers, selectedUserId, ready, reduceMotion]);
@@ -360,29 +477,22 @@ export function NativePassengersMap({
   // snap the camera view back onto the route-aligned navigation pose.
   useEffect(() => {
     if (!ready || !drivingRoute || !alignToRouteRef.current) return;
-    const anchor = effectiveSnappedPosition ?? shownRef.current ?? driverPosition;
+    const anchor = shownRef.current ?? effectiveSnappedPosition ?? driverPosition;
     if (!anchor) return;
     followRef.current = true;
     setFollowing(true);
-    moveCamera(
-      framingForMode(anchor, passengersRef.current, focusModeRef.current, selectedUserIdRef.current),
-      reduceMotion ? 0 : FOCUS_ANIMATION_MS,
-      'ease',
-    );
+    startCameraTransition(reduceMotion ? 0 : FOCUS_ANIMATION_MS);
   }, [drivingRoute, routeTargetUserId, ready, reduceMotion]);
 
   useEffect(() => {
     if (ready && followRef.current && !alignToRouteRef.current) {
-      moveCamera(
-        framingForMode(shownRef.current, passengers, focusModeRef.current, selectedUserIdRef.current),
-        reduceMotion ? 0 : 500,
-        'ease',
-      );
+      startCameraTransition(reduceMotion ? 0 : 500);
     }
   }, [passengers, reduceMotion, ready]);
 
   const onRegionWillChange = useCallback(({ nativeEvent }: { nativeEvent: { userInteraction: boolean } }) => {
     if (!nativeEvent.userInteraction) return;
+    cancelCameraTransition();
     followRef.current = false;
     setFollowing(false);
   }, []);
@@ -404,12 +514,7 @@ export function NativePassengersMap({
     setFocusMode(mode);
     followRef.current = true;
     setFollowing(true);
-    moveCamera(
-      framingForMode(shownRef.current ?? driverPosition, passengersRef.current, mode, nextSelectedUserId),
-      reduceMotion ? 0 : FOCUS_ANIMATION_MS,
-      'ease',
-      mode,
-    );
+    startCameraTransition(reduceMotion ? 0 : FOCUS_ANIMATION_MS, mode, nextSelectedUserId);
   }
 
   const selectPassengerRef = useRef((userId: string) => applyFocus('selected', userId));
@@ -446,17 +551,17 @@ export function NativePassengersMap({
     followRef.current = true;
     setFollowing(true);
     const duration = reduceMotion ? 0 : FOCUS_ANIMATION_MS;
-    const anchor = shownRef.current ?? driverPosition;
-    const framing = framingForMode(anchor, passengersRef.current, focusModeRef.current, selectedUserIdRef.current);
-    if (framing) {
-      moveCamera(framing, duration, 'ease');
-    } else if (anchor) {
-      cameraRef.current?.easeTo({
-        center: [anchor.lng, anchor.lat],
-        bearing: next ? effectiveDriverHeadingRef.current : 0,
-        duration,
-        easing: 'ease',
-      });
+    if (!startCameraTransition(duration, focusModeRef.current, selectedUserIdRef.current)) {
+      const anchor = shownRef.current ?? displayDriverPosition ?? driverPosition;
+      if (anchor) {
+        const nextBearing = next ? resolveDriverHeadingFor(anchor, true) : 0;
+        cameraRef.current?.easeTo({
+          center: [anchor.lng, anchor.lat],
+          bearing: nextBearing,
+          duration,
+          easing: 'ease',
+        });
+      }
     }
   }
 
@@ -585,7 +690,7 @@ export function NativePassengersMap({
   useEffect(() => {
     if (!ready || !alignToRouteRef.current) return;
     if (Date.now() < animatingUntilRef.current) return;
-    const anchor = shownRef.current ?? driverPosition;
+    const anchor = predictGlidePosition(glideRef.current, Date.now() + 150, shownRef.current ?? driverPosition);
     if (!anchor) return;
     cameraRef.current?.easeTo({
       center: [anchor.lng, anchor.lat],
