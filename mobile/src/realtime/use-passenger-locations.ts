@@ -110,12 +110,14 @@ export function usePassengerLocations(
         const message = JSON.parse(String(event.data));
         if (message.type === 'driver-position') {
           attempt = 0;
-          const { lat, lng, heading, simulated } = message;
+          const { lat, lng, heading, accuracy, speed, simulated } = message;
           if (typeof lat === 'number' && typeof lng === 'number') {
             onRemoteDriverPositionRef.current?.({
               lat,
               lng,
               heading: typeof heading === 'number' && Number.isFinite(heading) ? heading : null,
+              accuracy: typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
+              speed: typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed : null,
               simulated: simulated === true,
             });
           }

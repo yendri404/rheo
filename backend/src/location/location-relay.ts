@@ -25,6 +25,8 @@ const positionFields = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   heading: z.number().min(0).max(360).nullish(),
+  accuracy: z.number().min(0).max(10_000).nullish(),
+  speed: z.number().min(0).max(200).nullish(),
 });
 const positionMessage = positionFields.extend({
   type: z.literal('position'),
@@ -49,7 +51,15 @@ export type PositionReport = z.infer<typeof positionFields>;
 /** `relayed`/`throttled` both mean "keep sending"; `no-trip` means the driver should stop tracking. */
 export type ReportOutcome = 'relayed' | 'throttled' | 'no-trip';
 
-type DriverPosition = { lat: number; lng: number; heading: number | null; at: Date; simulated: boolean };
+type DriverPosition = {
+  lat: number;
+  lng: number;
+  heading: number | null;
+  accuracy: number | null;
+  speed: number | null;
+  at: Date;
+  simulated: boolean;
+};
 type PassengerPosition = { userId: string; lat: number; lng: number; heading: number | null; at: Date };
 type TripEta = { targetUserId: string; etaSeconds: number; computedAt: Date };
 type Client = { socket: WebSocket; user: User; alive: boolean };
@@ -210,8 +220,16 @@ export class LocationRelay {
     }
 
     this.#reportedAt.set(driver.id, now.getTime());
-    const { lat, lng, heading, simulated } = position;
-    const last: DriverPosition = { lat, lng, heading: heading ?? null, at: now, simulated: Boolean(simulated) };
+    const { lat, lng, heading, accuracy, speed, simulated } = position;
+    const last: DriverPosition = {
+      lat,
+      lng,
+      heading: heading ?? null,
+      accuracy: accuracy ?? null,
+      speed: speed ?? null,
+      at: now,
+      simulated: Boolean(simulated),
+    };
     for (const trip of own) {
       this.#last.set(trip.id, last);
       for (const client of this.#clients) {
@@ -426,7 +444,7 @@ export class LocationRelay {
 
 function send(client: Client, position: DriverPosition): void {
   if (client.socket.readyState !== client.socket.OPEN) return;
-  const { lat, lng, heading, at, simulated } = position;
+  const { lat, lng, heading, accuracy, speed, at, simulated } = position;
   // `ageMs` lets the phone judge freshness without its clock having to match the server's.
   const ageMs = Math.max(0, Date.now() - at.getTime());
   client.socket.send(
@@ -435,6 +453,8 @@ function send(client: Client, position: DriverPosition): void {
       lat,
       lng,
       heading,
+      ...(accuracy !== null ? { accuracy } : {}),
+      ...(speed !== null ? { speed } : {}),
       at: at.toISOString(),
       ageMs,
       ...(simulated ? { simulated: true } : {}),

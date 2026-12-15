@@ -76,6 +76,41 @@ describe('driver location relay', () => {
     driverWs.socket.terminate();
   });
 
+  it('relays optional accuracy, speed, and simulated metadata to other driver sessions', async () => {
+    const { login, post, connect } = await setup();
+    const driver = await login('driver@test.dev');
+    await post('/trips', driver);
+
+    const driverViewerWs = await connect(driver);
+    const simulatorWs = await connect(driver);
+    send(simulatorWs.socket, {
+      type: 'position',
+      lat: 10.5062,
+      lng: -66.9144,
+      heading: null,
+      accuracy: 31.4,
+      speed: 0,
+      simulated: true,
+    });
+    await settle();
+
+    expect(driverViewerWs.messages).toEqual([
+      {
+        type: 'driver-position',
+        lat: 10.5062,
+        lng: -66.9144,
+        heading: null,
+        accuracy: 31.4,
+        speed: 0,
+        simulated: true,
+        at: expect.any(String),
+        ageMs: expect.any(Number),
+      },
+    ]);
+    driverViewerWs.socket.terminate();
+    simulatorWs.socket.terminate();
+  });
+
   it('never sends the position to passengers who did not join the trip', async () => {
     const { login, post, connect } = await setup();
     const driver = await login('driver@test.dev');

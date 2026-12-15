@@ -7,6 +7,7 @@ import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
 import { useLocalDriverPosition, type LocalDriverPosition } from '../location/driver-position-store';
+import { createGpsFixFilter } from '../location/gps-filter';
 import { useDeviceHeading } from '../location/use-device-heading';
 import { useDriverTracking } from '../location/use-driver-tracking';
 import { PassengersMap, type PassengerMarker } from '../map/passengers-map';
@@ -88,18 +89,39 @@ function CompanyTrips({ company, companies, onSelectCompany }: CompanyTripsProps
   const isPickupTrip = state?.activeTrip?.route.kind === 'pickup';
   const [remoteDriverPosition, setRemoteDriverPosition] = useState<RemoteDriverPosition | null>(null);
   const remoteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Simulated driver feeds (simulate-pickup / simulate-driver, tagged `simulated: true`) take priority over
-  // device GPS while active and expire after 15 s of silence. Normal replayed positions from the driver's own
-  // session NEVER disable real device GPS.
+  const simulatedGpsFilterRef = useRef(createGpsFixFilter());
+  // Simulated driver feeds (simulate-pickup / simulate-driver / simulate-street-snap, tagged `simulated: true`)
+  // take priority over device GPS while active, pass through the same GPS fix filter as a real phone, and
+  // expire after 15 s of silence. Normal replayed positions from the driver's own session NEVER disable real device GPS.
   const handleRemoteDriverPosition = useCallback((pos: RemoteDriverPosition | null) => {
     clearTimeout(remoteTimerRef.current);
     remoteTimerRef.current = undefined;
-    setRemoteDriverPosition(pos);
-    if (pos?.simulated) {
-      remoteTimerRef.current = setTimeout(() => {
-        setRemoteDriverPosition((prev) => (prev?.simulated ? null : prev));
-      }, 15_000);
+    if (!pos?.simulated) {
+      simulatedGpsFilterRef.current.reset();
+      setRemoteDriverPosition(pos);
+      return;
     }
+    remoteTimerRef.current = setTimeout(() => {
+      simulatedGpsFilterRef.current.reset();
+      setRemoteDriverPosition((prev) => (prev?.simulated ? null : prev));
+    }, 15_000);
+    const filtered = simulatedGpsFilterRef.current.push({
+      lat: pos.lat,
+      lng: pos.lng,
+      heading: pos.heading,
+      accuracy: pos.accuracy ?? null,
+      speed: pos.speed ?? null,
+      at: Date.now(),
+    });
+    if (filtered.action === 'reject-spike' || filtered.action === 'hold-stationary') return;
+    setRemoteDriverPosition({
+      lat: filtered.fix.lat,
+      lng: filtered.fix.lng,
+      heading: filtered.fix.heading,
+      accuracy: filtered.fix.accuracy,
+      speed: filtered.fix.speed ?? null,
+      simulated: true,
+    });
   }, []);
   useEffect(() => () => clearTimeout(remoteTimerRef.current), []);
   const isSimulatedActive = remoteDriverPosition?.simulated === true;

@@ -261,6 +261,10 @@ npm run typecheck
 
 Run these from `backend/` (pass `--api https://...` to target a deployed server):
 
+- **Simulate a realistic phone GPS for street snapping** (drives along real streets with dynamic accuracy area, correlated urban drift, canyon degradation, traffic stops, and occasional GPS spikes):
+  ```bash
+  npm run simulate:snap -- --start-trip --profile poor
+  ```
 - **Simulate a realistic pickup route** (drives along real roads to waiting passengers):
   ```bash
   npm run simulate:pickup -- --email chofer@carreras.dev --password carreras123
