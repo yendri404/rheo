@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bearingDegrees,
   createPhoneGpsSimulator,
   createRoadDriver,
   createSeededRng,
+  distanceMeters,
   offsetLatLng,
   shortestAngleDelta,
 } from '../scripts/phone-gps-model.ts';
@@ -10,41 +12,53 @@ import {
 const ORIGIN = { lat: 10.5061, lng: -66.9146 };
 
 describe('createPhoneGpsSimulator', () => {
-  it('samples realistic noisy positions matching the 68% horizontal accuracy area definition', () => {
+  it('follows the road smoothly forward without erratic random jumps while staying inside the accuracy area', () => {
     const gps = createPhoneGpsSimulator({
       profile: 'poor',
       enableSpikes: false,
       rng: createSeededRng(101),
     });
 
-    const total = 400;
+    const total = 200;
     let insideAccuracyCircle = 0;
-    const errors: number[] = [];
+    let forwardAlignedSteps = 0;
+    let prevReported = null as { lat: number; lng: number } | null;
     const eastOffsets: number[] = [];
 
     for (let i = 0; i < total; i += 1) {
-      const truthPos = offsetLatLng(ORIGIN, i * 12, 0);
-      const fix = gps.sample({ pos: truthPos, bearing: 90, speedMps: 8, stopped: false }, 1500);
-      errors.push(fix.errorMeters);
+      const truthPos = offsetLatLng(ORIGIN, i * 13.5, 0);
+      const fix = gps.sample({ pos: truthPos, bearing: 90, speedMps: 9, stopped: false }, 1500);
       if (fix.errorMeters <= fix.accuracy) insideAccuracyCircle += 1;
+
+      if (prevReported) {
+        const stepDist = distanceMeters(prevReported, fix.reported);
+        const stepDir = bearingDegrees(prevReported, fix.reported);
+        // Real fused phone GPS progresses smoothly forward along the road (no wild random jumps or backwards hops).
+        expect(stepDist).toBeGreaterThan(5);
+        expect(stepDist).toBeLessThan(26);
+        if (Math.abs(shortestAngleDelta(90, stepDir)) < 35) {
+          forwardAlignedSteps += 1;
+        }
+      }
+      prevReported = fix.reported;
+
       const dLngMeters = (fix.reported.lng - truthPos.lng) * 111_320 * Math.cos((truthPos.lat * Math.PI) / 180);
       eastOffsets.push(dLngMeters);
     }
 
-    const insideRatio = insideAccuracyCircle / total;
-    // Android/iOS accuracy represents ~68% radial confidence; allow statistical tolerance around 0.68.
-    expect(insideRatio).toBeGreaterThan(0.55);
-    expect(insideRatio).toBeLessThan(0.82);
+    // Most fixes stay calmly inside the phone's conservative reported accuracy circle.
+    expect(insideAccuracyCircle / total).toBeGreaterThan(0.75);
+    // Nearly all consecutive fix steps progress cleanly forward along the road's direction.
+    expect(forwardAlignedSteps / (total - 1)).toBeGreaterThan(0.92);
 
-    // Verify temporal autocorrelation of drift (real GPS bias persists across consecutive fixes).
+    // Verify strong temporal autocorrelation of drift (bias shifts smoothly, not white noise).
     let num = 0;
     let den = 0;
     for (let i = 1; i < eastOffsets.length; i += 1) {
       num += eastOffsets[i]! * eastOffsets[i - 1]!;
       den += eastOffsets[i - 1]! * eastOffsets[i - 1]!;
     }
-    const lag1Autocorr = num / den;
-    expect(lag1Autocorr).toBeGreaterThan(0.45);
+    expect(num / den).toBeGreaterThan(0.8);
   });
 
   it('produces noticeably wider accuracy areas and larger errors in poor vs good profiles', () => {
@@ -52,9 +66,9 @@ describe('createPhoneGpsSimulator', () => {
       const gps = createPhoneGpsSimulator({ profile, enableSpikes: false, rng: createSeededRng(77) });
       let accSum = 0;
       let errSum = 0;
-      const n = 120;
+      const n = 150;
       for (let i = 0; i < n; i += 1) {
-        const fix = gps.sample({ pos: offsetLatLng(ORIGIN, i * 10, 0), bearing: 90, speedMps: 7, stopped: false }, 1500);
+        const fix = gps.sample({ pos: offsetLatLng(ORIGIN, i * 12, 0), bearing: 90, speedMps: 8, stopped: false }, 1500);
         accSum += fix.accuracy;
         errSum += fix.errorMeters;
       }
@@ -67,7 +81,7 @@ describe('createPhoneGpsSimulator', () => {
     expect(poor.meanErr).toBeGreaterThan(good.meanErr * 2);
   });
 
-  it('omits GPS course heading when stopped and aligns noisy heading when moving', () => {
+  it('omits GPS course heading when stopped and keeps tight Doppler heading when moving', () => {
     const gps = createPhoneGpsSimulator({ profile: 'urban', enableSpikes: false, rng: createSeededRng(202) });
 
     for (let i = 0; i < 20; i += 1) {
@@ -81,21 +95,21 @@ describe('createPhoneGpsSimulator', () => {
     for (let i = 0; i < 30; i += 1) {
       const fix = gps.sample({ pos: offsetLatLng(ORIGIN, i * 15, 0), bearing: 90, speedMps: 10, stopped: false }, 1500);
       expect(fix.heading).not.toBeNull();
-      if (fix.heading !== null && Math.abs(shortestAngleDelta(90, fix.heading)) < 45) {
+      if (fix.heading !== null && Math.abs(shortestAngleDelta(90, fix.heading)) < 20) {
         alignedCount += 1;
       }
     }
-    expect(alignedCount).toBeGreaterThan(24);
+    expect(alignedCount).toBeGreaterThan(26);
   });
 
-  it('emits coarse cell-tower fallbacks and teleport spikes when enabled, and none when disabled', () => {
+  it('emits rare coarse fallbacks and teleport spikes when enabled, and none when disabled', () => {
     const withSpikes = createPhoneGpsSimulator({ profile: 'extreme', enableSpikes: true, rng: createSeededRng(303) });
     const withoutSpikes = createPhoneGpsSimulator({ profile: 'extreme', enableSpikes: false, rng: createSeededRng(303) });
 
     let coarseCount = 0;
     let teleportCount = 0;
-    for (let i = 0; i < 300; i += 1) {
-      const pos = offsetLatLng(ORIGIN, i * 10, 0);
+    for (let i = 0; i < 800; i += 1) {
+      const pos = offsetLatLng(ORIGIN, i * 12, 0);
       const a = withSpikes.sample({ pos, bearing: 90, speedMps: 8, stopped: false }, 1500);
       if (a.regime === 'coarse-spike') {
         coarseCount += 1;
@@ -113,6 +127,8 @@ describe('createPhoneGpsSimulator', () => {
 
     expect(coarseCount).toBeGreaterThan(0);
     expect(teleportCount).toBeGreaterThan(0);
+    // Spikes should remain rare even in extreme profile (< 5% combined).
+    expect((coarseCount + teleportCount) / 800).toBeLessThan(0.05);
   });
 });
 
@@ -177,7 +193,7 @@ describe('createRoadDriver', () => {
     let hasMoved = false;
     let maxLap = 1;
 
-    for (let i = 0; i < 160; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const state = driver.step(1000);
       if (state.speedMps > 3) hasMoved = true;
       if (hasMoved && state.stopped) sawStoppedAfterMoving = true;

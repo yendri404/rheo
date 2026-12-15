@@ -1,18 +1,19 @@
 // Realistic smartphone GPS & vehicle kinematics model for street-snapping simulations.
 //
-// Models how an actual phone's fused GNSS/GPS behaves in a real city rather than sending exact
-// coordinates on the centerline:
-// - Dynamic horizontal accuracy radius (`accuracy` in meters, representing the 68% confidence
-//   "area of location" circle as defined by Android Location.getAccuracy / iOS horizontalAccuracy).
-// - Temporally-correlated 2D multipath/atmospheric drift (Ornstein-Uhlenbeck process) combined
-//   with per-fix measurement jitter, so positions wander organically inside/around the location area
-//   and can persistently bias toward parallel streets or sidewalks for 10-25 s.
-// - Periodic urban-canyon / building-shadow stretches with widened accuracy radius.
-// - Occasional coarse cell-tower/Wi-Fi fallback regressions and single-fix multipath teleport spikes.
-// - Realistic speed-gated noisy GPS course (`heading: null` when stopped or crawling) and fix-interval
-//   jitter with occasional brief stalls.
-// - Smooth urban driving kinematics: acceleration, corner slow-downs, organic speed variation, and
-//   periodic traffic-light stops.
+// Models how an actual phone's fused location stack (Android FusedLocationProvider / iOS
+// CoreLocation: GNSS + Doppler velocity + IMU Kalman filter) behaves on real city streets:
+// - The vehicle smoothly follows the real road polyline (curves, intersections, corner slow-downs,
+//   organic speed variation, occasional traffic-light stops).
+// - Absolute position error is a SLOW, CONTINUOUS 2D drift in meters (multipath / atmospheric
+//   bias, changing at ~0.3-1.5 m/s), NOT wild per-fix white noise. Consecutive fixes progress
+//   smoothly forward along the street's exact geometry, offset laterally/longitudinally inside
+//   the phone's dynamic "area of location" (`accuracy` radius).
+// - Per-fix random jitter is small (~0.5-2.5 m), and drops further when stopped (zero-velocity
+//   accelerometer damping).
+// - Reported `accuracy` (horizontal uncertainty radius in meters) smoothly widens in periodic
+//   urban-canyon stretches and tracks the current error envelope realistically.
+// - Rare coarse cell-tower/Wi-Fi fallback regressions and single-fix multipath teleport spikes
+//   exercise the app's anti-spike filter without turning normal driving into random noise.
 
 export type LatLng = { lat: number; lng: number };
 
@@ -21,30 +22,40 @@ export type GpsProfileName = 'good' | 'urban' | 'poor' | 'extreme';
 export type GpsRegime = 'normal' | 'canyon' | 'stopped' | 'coarse-spike' | 'teleport-spike';
 
 export type GpsProfileConfig = {
-  /** Minimum normal horizontal accuracy radius (meters). */
+  /** Normal horizontal accuracy radius range (meters) reported as the phone's "area of location". */
   accuracyMinMeters: number;
-  /** Typical steady-state accuracy radius on normal streets (meters). */
   accuracyTypicalMeters: number;
-  /** Maximum normal accuracy radius outside urban canyons (meters). */
   accuracyMaxMeters: number;
-  /** Degraded accuracy radius range inside urban canyons / heavy tree or building cover (meters). */
+  /** Degraded accuracy radius range inside urban canyons / heavy building cover (meters). */
   canyonAccuracyMinMeters: number;
   canyonAccuracyMaxMeters: number;
+  /** Steady-state RMS of slow multipath/atmospheric position drift in normal streets (meters). */
+  biasRmsMeters: number;
+  /** Steady-state RMS of slow position drift inside urban canyons (meters). */
+  canyonBiasRmsMeters: number;
+  /** Maximum rate at which slow drift can shift per second in normal streets (m/s). */
+  maxBiasSlewMps: number;
+  /** Maximum rate at which slow drift can shift per second in urban canyons (m/s). */
+  canyonMaxBiasSlewMps: number;
+  /** Correlation time (seconds) of the slow multipath bias walk. */
+  biasCorrelationSec: number;
+  /** Per-fix independent measurement jitter RMS while moving on normal streets (meters). */
+  jitterRmsMeters: number;
+  /** Per-fix independent measurement jitter RMS inside urban canyons (meters). */
+  canyonJitterRmsMeters: number;
+  /** Per-fix jitter RMS while stopped (accelerometer zero-velocity damping, meters). */
+  stoppedJitterRmsMeters: number;
   /** Average probability per second of entering an urban-canyon stretch. */
   canyonEnterProbPerSec: number;
   /** Mean duration of an urban-canyon stretch (seconds). */
   canyonMeanDurationSec: number;
-  /** Correlation time (seconds) for persistent multipath/atmospheric drift while moving. */
-  biasCorrelationSec: number;
-  /** Share of 2D error variance in slow correlated drift vs per-fix white jitter (0..1). */
-  biasVarianceShare: number;
-  /** Per-fix probability of a coarse cell-tower / Wi-Fi fallback regression spike. */
+  /** Rare per-fix probability of a coarse cell-tower / Wi-Fi fallback regression spike. */
   coarseSpikeProb: number;
-  /** Per-fix probability of a single-fix impossible-speed multipath teleport glitch. */
+  /** Rare per-fix probability of a single-fix impossible-speed multipath teleport glitch. */
   teleportSpikeProb: number;
-  /** Fractional timing jitter applied to the base fix interval (e.g. 0.28 = ±28%). */
+  /** Fractional timing jitter applied to the base fix interval (e.g. 0.15 = ±15%). */
   intervalJitterFraction: number;
-  /** Per-fix probability of a brief GPS lag/stall (2.5-4.5 s delay). */
+  /** Per-fix probability of a brief GPS lag/stall (2.5-4.0 s delay). */
   stallProb: number;
 };
 
@@ -52,62 +63,86 @@ export const GPS_PROFILES: Record<GpsProfileName, GpsProfileConfig> = {
   good: {
     accuracyMinMeters: 4,
     accuracyTypicalMeters: 8,
-    accuracyMaxMeters: 14,
-    canyonAccuracyMinMeters: 15,
-    canyonAccuracyMaxMeters: 26,
-    canyonEnterProbPerSec: 0.008,
-    canyonMeanDurationSec: 10,
-    biasCorrelationSec: 12,
-    biasVarianceShare: 0.72,
-    coarseSpikeProb: 0.002,
-    teleportSpikeProb: 0.002,
-    intervalJitterFraction: 0.15,
-    stallProb: 0.01,
+    accuracyMaxMeters: 13,
+    canyonAccuracyMinMeters: 13,
+    canyonAccuracyMaxMeters: 22,
+    biasRmsMeters: 2.5,
+    canyonBiasRmsMeters: 5.5,
+    maxBiasSlewMps: 0.45,
+    canyonMaxBiasSlewMps: 0.9,
+    biasCorrelationSec: 45,
+    jitterRmsMeters: 0.5,
+    canyonJitterRmsMeters: 0.9,
+    stoppedJitterRmsMeters: 0.35,
+    canyonEnterProbPerSec: 0.005,
+    canyonMeanDurationSec: 12,
+    coarseSpikeProb: 0,
+    teleportSpikeProb: 0,
+    intervalJitterFraction: 0.1,
+    stallProb: 0.005,
   },
   urban: {
     accuracyMinMeters: 9,
-    accuracyTypicalMeters: 17,
-    accuracyMaxMeters: 28,
-    canyonAccuracyMinMeters: 26,
-    canyonAccuracyMaxMeters: 46,
-    canyonEnterProbPerSec: 0.018,
-    canyonMeanDurationSec: 14,
-    biasCorrelationSec: 14,
-    biasVarianceShare: 0.78,
-    coarseSpikeProb: 0.01,
-    teleportSpikeProb: 0.006,
-    intervalJitterFraction: 0.22,
-    stallProb: 0.03,
+    accuracyTypicalMeters: 16,
+    accuracyMaxMeters: 25,
+    canyonAccuracyMinMeters: 24,
+    canyonAccuracyMaxMeters: 40,
+    biasRmsMeters: 5.0,
+    canyonBiasRmsMeters: 10.5,
+    maxBiasSlewMps: 0.75,
+    canyonMaxBiasSlewMps: 1.4,
+    biasCorrelationSec: 45,
+    jitterRmsMeters: 0.9,
+    canyonJitterRmsMeters: 1.5,
+    stoppedJitterRmsMeters: 0.6,
+    canyonEnterProbPerSec: 0.012,
+    canyonMeanDurationSec: 16,
+    coarseSpikeProb: 0.002,
+    teleportSpikeProb: 0.001,
+    intervalJitterFraction: 0.15,
+    stallProb: 0.015,
   },
   poor: {
     accuracyMinMeters: 16,
-    accuracyTypicalMeters: 30,
-    accuracyMaxMeters: 48,
-    canyonAccuracyMinMeters: 42,
-    canyonAccuracyMaxMeters: 74,
-    canyonEnterProbPerSec: 0.028,
-    canyonMeanDurationSec: 18,
-    biasCorrelationSec: 15,
-    biasVarianceShare: 0.8,
-    coarseSpikeProb: 0.025,
-    teleportSpikeProb: 0.015,
-    intervalJitterFraction: 0.28,
-    stallProb: 0.05,
+    accuracyTypicalMeters: 26,
+    accuracyMaxMeters: 38,
+    canyonAccuracyMinMeters: 36,
+    canyonAccuracyMaxMeters: 62,
+    biasRmsMeters: 8.5,
+    canyonBiasRmsMeters: 16.0,
+    maxBiasSlewMps: 1.1,
+    canyonMaxBiasSlewMps: 1.9,
+    biasCorrelationSec: 42,
+    jitterRmsMeters: 1.4,
+    canyonJitterRmsMeters: 2.2,
+    stoppedJitterRmsMeters: 0.9,
+    canyonEnterProbPerSec: 0.02,
+    canyonMeanDurationSec: 20,
+    coarseSpikeProb: 0.004,
+    teleportSpikeProb: 0.002,
+    intervalJitterFraction: 0.2,
+    stallProb: 0.025,
   },
   extreme: {
-    accuracyMinMeters: 25,
-    accuracyTypicalMeters: 44,
-    accuracyMaxMeters: 64,
-    canyonAccuracyMinMeters: 58,
-    canyonAccuracyMaxMeters: 95,
-    canyonEnterProbPerSec: 0.04,
-    canyonMeanDurationSec: 22,
-    biasCorrelationSec: 16,
-    biasVarianceShare: 0.82,
-    coarseSpikeProb: 0.05,
-    teleportSpikeProb: 0.03,
-    intervalJitterFraction: 0.35,
-    stallProb: 0.08,
+    accuracyMinMeters: 24,
+    accuracyTypicalMeters: 38,
+    accuracyMaxMeters: 54,
+    canyonAccuracyMinMeters: 52,
+    canyonAccuracyMaxMeters: 85,
+    biasRmsMeters: 13.0,
+    canyonBiasRmsMeters: 23.0,
+    maxBiasSlewMps: 1.5,
+    canyonMaxBiasSlewMps: 2.5,
+    biasCorrelationSec: 38,
+    jitterRmsMeters: 2.0,
+    canyonJitterRmsMeters: 3.0,
+    stoppedJitterRmsMeters: 1.2,
+    canyonEnterProbPerSec: 0.03,
+    canyonMeanDurationSec: 24,
+    coarseSpikeProb: 0.01,
+    teleportSpikeProb: 0.005,
+    intervalJitterFraction: 0.25,
+    stallProb: 0.04,
   },
 };
 
@@ -130,11 +165,11 @@ export type VehicleTruth = {
 export type PhoneGpsFix = {
   reported: LatLng;
   truth: LatLng;
-  /** Reported horizontal 68%-confidence accuracy radius in meters ("area of location"). */
+  /** Reported horizontal uncertainty radius in meters ("area of location"). */
   accuracy: number;
   /** Reported speed in m/s. */
   speed: number;
-  /** Reported GPS course in degrees [0, 360), or null when stopped/crawling. */
+  /** Reported Doppler GPS course in degrees [0, 360), or null when stopped/crawling. */
   heading: number | null;
   /** True horizontal distance (meters) between `truth` and `reported`. */
   errorMeters: number;
@@ -169,10 +204,10 @@ export type RoadDriver = {
 };
 
 const EARTH_RADIUS_M = 6_371_000;
-/** For isotropic 2D Gaussian (X,Y)~N(0, sigma^2), P(R <= 1.515*sigma) ~= 0.6827 (Android/iOS accuracy definition). */
-const RAYLEIGH_68_FACTOR = 1.515;
 /** Below ~1.8 m/s (~6.5 km/h), phone GPS chips omit or invalidate course heading. */
 const MIN_COURSE_SPEED_MPS = 1.8;
+/** Minimum number of initial fixes before any rare spike anomaly can fire. */
+const SPIKE_WARMUP_FIXES = 12;
 
 /** Deterministic Mulberry32 PRNG returning numbers in [0, 1). */
 export function createSeededRng(seed: number): () => number {
@@ -249,16 +284,18 @@ function makeGaussian(rng: () => number): () => number {
 }
 
 /**
- * Stateful smartphone GPS simulator producing realistic accuracy circles, correlated urban drift,
- * per-fix measurement jitter, urban canyons, coarse cell-tower fallbacks, and multipath spikes.
+ * Stateful smartphone GPS simulator modeling fused GNSS + Doppler + IMU Kalman output:
+ * smooth forward tracking along streets with slow, rate-limited multipath drift inside
+ * a dynamic horizontal accuracy radius, mild per-fix jitter, urban canyons, and rare spikes.
  */
 export function createPhoneGpsSimulator(options: PhoneGpsOptions = {}): PhoneGpsSimulator {
   const baseProfile = GPS_PROFILES[options.profile ?? 'poor'];
   const minAcc = options.accuracyMinMeters ?? baseProfile.accuracyMinMeters;
   const maxAcc = Math.max(minAcc + 2, options.accuracyMaxMeters ?? baseProfile.accuracyMaxMeters);
   const typicalAcc = clamp(baseProfile.accuracyTypicalMeters, minAcc, maxAcc);
-  const canyonMinAcc = Math.max(minAcc, baseProfile.canyonAccuracyMinMeters);
-  const canyonMaxAcc = Math.max(canyonMinAcc + 5, baseProfile.canyonAccuracyMaxMeters);
+  const accScale = typicalAcc / Math.max(1, baseProfile.accuracyTypicalMeters);
+  const canyonMinAcc = Math.max(minAcc, baseProfile.canyonAccuracyMinMeters * accScale);
+  const canyonMaxAcc = Math.max(canyonMinAcc + 5, baseProfile.canyonAccuracyMaxMeters * accScale);
   const baseIntervalMs = Math.max(500, options.baseIntervalMs ?? 1500);
   const enableSpikes = options.enableSpikes ?? true;
   const rng = options.rng ?? Math.random;
@@ -267,15 +304,15 @@ export function createPhoneGpsSimulator(options: PhoneGpsOptions = {}): PhoneGps
   let currentAccuracy = typicalAcc;
   let canyonRemainingSec = 0;
   let coarseRemainingFixes = 0;
-  // Unit-variance normalized 2D bias vector; scaled by sqrt(biasVarianceShare) * sigma at each fix.
-  let normBiasE = gaussian();
-  let normBiasN = gaussian();
-  let prevReported: LatLng | null = null;
+  // Persistent 2D bias vector directly in METERS so accuracy radius changes never teleport the fix.
+  const initBiasAxisSigma = (baseProfile.biasRmsMeters * accScale) / Math.SQRT2;
+  let biasE = clamp(gaussian() * initBiasAxisSigma * 0.7, -baseProfile.biasRmsMeters, baseProfile.biasRmsMeters);
+  let biasN = clamp(gaussian() * initBiasAxisSigma * 0.7, -baseProfile.biasRmsMeters, baseProfile.biasRmsMeters);
   let fixCount = 0;
 
   function computeNextDelayMs(): number {
     if (rng() < baseProfile.stallProb) {
-      return Math.round(2500 + rng() * 2000);
+      return Math.round(2500 + rng() * 1500);
     }
     const jitter = (rng() * 2 - 1) * baseProfile.intervalJitterFraction;
     return Math.max(600, Math.round(baseIntervalMs * (1 + jitter)));
@@ -289,100 +326,112 @@ export function createPhoneGpsSimulator(options: PhoneGpsOptions = {}): PhoneGps
       // 1. Update urban-canyon regime (building shadows, underpasses, narrow streets).
       if (canyonRemainingSec > 0) {
         canyonRemainingSec = Math.max(0, canyonRemainingSec - dtSec);
-      } else if (rng() < 1 - Math.exp(-baseProfile.canyonEnterProbPerSec * dtSec)) {
+      } else if (fixCount > 6 && !truth.stopped && rng() < 1 - Math.exp(-baseProfile.canyonEnterProbPerSec * dtSec)) {
         canyonRemainingSec = baseProfile.canyonMeanDurationSec * (0.5 + rng());
       }
 
-      // 2. Evolve reported horizontal accuracy radius ("area of location") via mean-reverting walk.
       const inCanyon = canyonRemainingSec > 0;
-      const targetAcc = inCanyon
+
+      // 2. Evolve slow multipath/atmospheric bias in METERS with rate-limited slew.
+      // Because bias shifts smoothly at <= ~1-2 m/s while the vehicle drives ~8-12 m/s,
+      // consecutive fixes always progress cleanly along the street instead of jumping randomly.
+      const targetBiasRms = (inCanyon ? baseProfile.canyonBiasRmsMeters : baseProfile.biasRmsMeters) * accScale;
+      const axisSigma = targetBiasRms / Math.SQRT2;
+      const tauSec = truth.stopped ? baseProfile.biasCorrelationSec * 4 : baseProfile.biasCorrelationSec;
+      const decay = Math.exp(-dtSec / tauSec);
+      const innovation = Math.sqrt(Math.max(0, 1 - decay * decay)) * axisSigma;
+      const nextBiasE = biasE * decay + gaussian() * innovation;
+      const nextBiasN = biasN * decay + gaussian() * innovation;
+
+      const maxStep = (truth.stopped ? 0.15 : inCanyon ? baseProfile.canyonMaxBiasSlewMps : baseProfile.maxBiasSlewMps) * dtSec;
+      const dE = nextBiasE - biasE;
+      const dN = nextBiasN - biasN;
+      const dMag = Math.hypot(dE, dN);
+      if (dMag > maxStep && dMag > 0) {
+        biasE += (dE / dMag) * maxStep;
+        biasN += (dN / dMag) * maxStep;
+      } else {
+        biasE = nextBiasE;
+        biasN = nextBiasN;
+      }
+      // Cap total bias magnitude at ~2x RMS so drift stays realistic inside the area of location.
+      const maxBiasMag = Math.max(4, targetBiasRms * 2.1);
+      const biasMag = Math.hypot(biasE, biasN);
+      if (biasMag > maxBiasMag) {
+        biasE = (biasE / biasMag) * maxBiasMag;
+        biasN = (biasN / biasMag) * maxBiasMag;
+      }
+
+      // 3. Evolve reported horizontal accuracy radius ("area of location") smoothly.
+      const baseTargetAcc = inCanyon
         ? canyonMinAcc + rng() * (canyonMaxAcc - canyonMinAcc)
-        : typicalAcc + gaussian() * ((maxAcc - minAcc) * 0.22);
-      const accAlpha = 1 - Math.exp(-dtSec / 8);
+        : typicalAcc + gaussian() * ((maxAcc - minAcc) * 0.18);
+      // Real phones conservatively inflate accuracy when actual error drifts out.
+      const envelopeAcc = Math.hypot(biasE, biasN) * 1.25;
+      const targetAcc = Math.max(baseTargetAcc, envelopeAcc);
+      const accAlpha = 1 - Math.exp(-dtSec / 12);
       const accFloor = inCanyon ? canyonMinAcc * 0.85 : minAcc;
       const accCeil = inCanyon ? canyonMaxAcc : maxAcc;
       currentAccuracy = clamp(currentAccuracy + (targetAcc - currentAccuracy) * accAlpha, accFloor, accCeil);
 
-      // 3. Evolve correlated multipath/atmospheric bias (Ornstein-Uhlenbeck process).
-      const tauSec = truth.stopped ? baseProfile.biasCorrelationSec * 1.8 : baseProfile.biasCorrelationSec;
-      const decay = Math.exp(-dtSec / tauSec);
-      const innovation = Math.sqrt(Math.max(0, 1 - decay * decay));
-      normBiasE = normBiasE * decay + innovation * gaussian();
-      normBiasN = normBiasN * decay + innovation * gaussian();
-      // Keep extreme 3.5-sigma tails realistic without runaway outliers.
-      normBiasE = clamp(normBiasE, -2.8, 2.8);
-      normBiasN = clamp(normBiasN, -2.8, 2.8);
-
-      // 4. Determine whether this fix suffers a coarse cell/Wi-Fi fallback or single-fix teleport spike.
-      // Never fire a spike on the very first fix so initial lock starts plausibly near the driver.
+      // 4. Determine whether this fix suffers a rare coarse cell/Wi-Fi fallback or teleport glitch.
       let regime: GpsRegime = truth.stopped ? 'stopped' : inCanyon ? 'canyon' : 'normal';
       let reportedAccuracy = currentAccuracy;
       let eastErr: number;
       let northErr: number;
 
-      if (enableSpikes && fixCount > 2 && coarseRemainingFixes > 0) {
+      if (enableSpikes && fixCount > SPIKE_WARMUP_FIXES && coarseRemainingFixes > 0) {
         coarseRemainingFixes -= 1;
         regime = 'coarse-spike';
-      } else if (enableSpikes && fixCount > 2 && rng() < baseProfile.coarseSpikeProb) {
+      } else if (enableSpikes && fixCount > SPIKE_WARMUP_FIXES && rng() < baseProfile.coarseSpikeProb) {
         regime = 'coarse-spike';
-        coarseRemainingFixes = rng() < 0.35 ? 1 : 0;
-      } else if (enableSpikes && fixCount > 2 && !truth.stopped && rng() < baseProfile.teleportSpikeProb) {
+        coarseRemainingFixes = rng() < 0.3 ? 1 : 0;
+      } else if (enableSpikes && fixCount > SPIKE_WARMUP_FIXES && !truth.stopped && rng() < baseProfile.teleportSpikeProb) {
         regime = 'teleport-spike';
       }
 
       if (regime === 'coarse-spike') {
-        reportedAccuracy = 115 + rng() * 145;
+        reportedAccuracy = 115 + rng() * 140;
         const angle = rng() * 2 * Math.PI;
-        const jumpMeters = 55 + rng() * 85;
+        const jumpMeters = 55 + rng() * 80;
         eastErr = Math.cos(angle) * jumpMeters;
         northErr = Math.sin(angle) * jumpMeters;
       } else if (regime === 'teleport-spike') {
-        // Multipath reflection glitch: sudden impossible jump with deceptively normal accuracy.
-        reportedAccuracy = clamp(currentAccuracy * (0.9 + rng() * 0.4), minAcc, canyonMaxAcc);
+        reportedAccuracy = clamp(currentAccuracy * (0.9 + rng() * 0.3), minAcc, canyonMaxAcc);
         const angle = rng() * 2 * Math.PI;
-        const jumpMeters = 80 + rng() * 65;
+        const jumpMeters = 80 + rng() * 60;
         eastErr = Math.cos(angle) * jumpMeters;
         northErr = Math.sin(angle) * jumpMeters;
       } else {
-        const sigmaTotal = reportedAccuracy / RAYLEIGH_68_FACTOR;
-        const biasScale = Math.sqrt(baseProfile.biasVarianceShare) * sigmaTotal;
-        // Stationary phones show lighter high-frequency jitter due to accelerometer/Kalman damping.
-        const jitterShare = truth.stopped ? (1 - baseProfile.biasVarianceShare) * 0.45 : 1 - baseProfile.biasVarianceShare;
-        const jitterScale = Math.sqrt(jitterShare) * sigmaTotal;
-
-        eastErr = normBiasE * biasScale + gaussian() * jitterScale;
-        northErr = normBiasN * biasScale + gaussian() * jitterScale;
+        const jitterRms = truth.stopped
+          ? baseProfile.stoppedJitterRmsMeters
+          : inCanyon
+            ? baseProfile.canyonJitterRmsMeters
+            : baseProfile.jitterRmsMeters;
+        const jitterAxisSigma = jitterRms / Math.SQRT2;
+        eastErr = biasE + gaussian() * jitterAxisSigma;
+        northErr = biasN + gaussian() * jitterAxisSigma;
       }
 
       const reported = offsetLatLng(truth.pos, eastErr, northErr);
       const errorMeters = distanceMeters(truth.pos, reported);
 
-      // 5. Realistic phone speed and speed-gated noisy GPS course.
+      // 5. Realistic phone Doppler speed and speed-gated GPS course.
       let reportedSpeed: number;
       if (truth.stopped || regime === 'coarse-spike') {
-        reportedSpeed = rng() < 0.75 ? 0 : Number((rng() * 0.35).toFixed(2));
+        reportedSpeed = rng() < 0.8 ? 0 : Number((rng() * 0.3).toFixed(2));
       } else {
-        const speedNoise = gaussian() * Math.min(0.9, 0.25 + reportedAccuracy * 0.015);
+        const speedNoise = gaussian() * (inCanyon ? 0.45 : 0.28);
         reportedSpeed = Number(Math.max(0, truth.speedMps + speedNoise).toFixed(2));
       }
 
       let heading: number | null = null;
       if (!truth.stopped && regime !== 'coarse-spike' && reportedSpeed >= MIN_COURSE_SPEED_MPS) {
-        // Heading noise narrows with speed and widens with poor GPS accuracy.
-        const speedFactor = clamp(6 / Math.max(reportedSpeed, 1.8), 0.4, 2.2);
-        const accFactor = clamp(reportedAccuracy / 20, 0.5, 2.5);
-        const headingSigmaDeg = 4.5 * speedFactor * accFactor;
-        let baseHeading = truth.bearing;
-        if (prevReported && distanceMeters(prevReported, reported) >= 4) {
-          const observedBearing = bearingDegrees(prevReported, reported);
-          const blendWeight = clamp(0.35 * accFactor, 0.15, 0.55);
-          baseHeading = normalizeHeading(truth.bearing + shortestAngleDelta(truth.bearing, observedBearing) * blendWeight);
-        }
-        heading = Math.round(normalizeHeading(baseHeading + gaussian() * headingSigmaDeg));
-      }
-
-      if (regime !== 'coarse-spike' && regime !== 'teleport-spike') {
-        prevReported = reported;
+        // Real GNSS Doppler course is accurate even under position bias (~3-8 deg sigma while cruising).
+        const speedFactor = clamp(5 / Math.max(reportedSpeed, 1.8), 0.5, 2.0);
+        const canyonFactor = inCanyon ? 1.5 : 1.0;
+        const headingSigmaDeg = 3.5 * speedFactor * canyonFactor;
+        heading = Math.round(normalizeHeading(truth.bearing + gaussian() * headingSigmaDeg));
       }
 
       return {
@@ -433,7 +482,7 @@ function upcomingTurnDegrees(
 
 /**
  * Drives smoothly along a real-street `[lng, lat][]` polyline with realistic city speed variation,
- * corner deceleration, and periodic traffic-light stops.
+ * corner deceleration, and occasional traffic-light stops.
  */
 export function createRoadDriver(
   path: ReadonlyArray<[number, number]>,
@@ -450,13 +499,14 @@ export function createRoadDriver(
 
   let segIndex = 0;
   let segOffset = 0;
-  let currentSpeedMps = 0;
+  // Start already rolling smoothly down the street so the first fixes progress right away.
+  let currentSpeedMps = cruiseMps * 0.6;
   let totalDistanceMeters = 0;
   let lap = 1;
   let finished = false;
   let speedMoodFactor = 1;
   let stopHoldRemainingSec = 0;
-  let stopCooldownSec = enableStops ? 18 + rng() * 25 : Number.POSITIVE_INFINITY;
+  let stopCooldownSec = enableStops ? 55 + rng() * 40 : Number.POSITIVE_INFINITY;
   let brakingForStop = false;
 
   const initialA: LatLng = { lat: path[0]![1], lng: path[0]![0] };
@@ -528,15 +578,15 @@ export function createRoadDriver(
       if (finished) return snapshot();
       const dtSec = clamp(dtMs / 1000, 0.1, 10);
 
-      // Gentle organic variation in driver's cruising speed (±15%).
-      speedMoodFactor = clamp(speedMoodFactor + (rng() * 2 - 1) * 0.04 * dtSec, 0.85, 1.15);
+      // Gentle organic variation in driver's cruising speed (±12%).
+      speedMoodFactor = clamp(speedMoodFactor + (rng() * 2 - 1) * 0.03 * dtSec, 0.88, 1.12);
 
       if (enableStops) {
         if (stopHoldRemainingSec > 0) {
           stopHoldRemainingSec = Math.max(0, stopHoldRemainingSec - dtSec);
           currentSpeedMps = 0;
           if (stopHoldRemainingSec === 0) {
-            stopCooldownSec = 25 + rng() * 35;
+            stopCooldownSec = 55 + rng() * 45;
           }
           return snapshot();
         }
@@ -546,7 +596,7 @@ export function createRoadDriver(
           if (currentSpeedMps <= 0.15) {
             currentSpeedMps = 0;
             brakingForStop = false;
-            stopHoldRemainingSec = 6 + rng() * 8;
+            stopHoldRemainingSec = 5 + rng() * 7;
           }
           return snapshot();
         }
@@ -557,7 +607,7 @@ export function createRoadDriver(
       }
 
       const turnDeg = upcomingTurnDegrees(path, segIndex, segOffset);
-      const cornerFactor = turnDeg > 30 ? clamp(1 - ((turnDeg - 30) / 90) * 0.62, 0.35, 1) : 1;
+      const cornerFactor = turnDeg > 30 ? clamp(1 - ((turnDeg - 30) / 90) * 0.6, 0.38, 1) : 1;
       const targetSpeed = cruiseMps * speedMoodFactor * cornerFactor;
 
       const maxAccel = 1.9; // m/s^2

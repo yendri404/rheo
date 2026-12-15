@@ -228,7 +228,10 @@ function subdivideLine(from: LatLng, to: LatLng, stepMeters = 20): [number, numb
   return coords;
 }
 
-async function fetchLeg(origin: LatLng, destination: LatLng): Promise<{ coords: [number, number][]; routed: boolean }> {
+async function fetchLeg(
+  origin: LatLng,
+  destination: LatLng,
+): Promise<{ coords: [number, number][]; source: string }> {
   const res = await request('/routing/driving', {
     method: 'POST',
     token: driverToken,
@@ -236,9 +239,30 @@ async function fetchLeg(origin: LatLng, destination: LatLng): Promise<{ coords: 
   });
   const coords = res.body?.route?.coordinates as [number, number][] | undefined;
   if (res.status === 200 && Array.isArray(coords) && coords.length >= 2) {
-    return { coords, routed: true };
+    const provider = res.body.cached ? 'backend-cache' : (res.body.provider ?? 'backend');
+    return { coords, source: String(provider) };
   }
-  return { coords: subdivideLine(origin, destination), routed: false };
+
+  // Backup: query public OSRM directly if the backend routing service was disabled or timed out.
+  try {
+    const url =
+      `https://router.project-osrm.org/route/v1/driving/` +
+      `${origin.lng},${origin.lat};${destination.lng},${destination.lat}` +
+      '?overview=full&geometries=geojson&steps=false';
+    const osrmRes = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Rheo-Sim/1.0' } });
+    if (osrmRes.ok) {
+      const payload = (await osrmRes.json()) as {
+        code?: string;
+        routes?: Array<{ geometry?: { coordinates?: [number, number][] } }>;
+      };
+      const osrmCoords = payload.routes?.[0]?.geometry?.coordinates;
+      if (payload.code === 'Ok' && Array.isArray(osrmCoords) && osrmCoords.length >= 2) {
+        return { coords: osrmCoords, source: 'osrm-direct' };
+      }
+    }
+  } catch {}
+
+  return { coords: subdivideLine(origin, destination), source: 'straight-line' };
 }
 
 const anchors = buildAnchorWaypoints();
@@ -247,8 +271,17 @@ let routedLegs = 0;
 let fallbackLegs = 0;
 
 for (let i = 0; i < anchors.length - 1; i += 1) {
-  const leg = await fetchLeg(anchors[i]!, anchors[i + 1]!);
-  if (leg.routed) routedLegs += 1;
+  // Start each subsequent leg from the exact snapped road endpoint of the previous leg
+  // so there are zero discontinuities between legs (and close cleanly onto the first point when looping).
+  const prevEnd = stitchedPath[stitchedPath.length - 1];
+  const legOrigin: LatLng = prevEnd ? { lat: prevEnd[1], lng: prevEnd[0] } : anchors[i]!;
+  const isClosingLeg = !values.once && i === anchors.length - 2 && stitchedPath.length > 0;
+  const legDest: LatLng = isClosingLeg
+    ? { lat: stitchedPath[0]![1], lng: stitchedPath[0]![0] }
+    : anchors[i + 1]!;
+
+  const leg = await fetchLeg(legOrigin, legDest);
+  if (leg.source !== 'straight-line') routedLegs += 1;
   else fallbackLegs += 1;
   for (const pt of leg.coords) {
     const prev = stitchedPath[stitchedPath.length - 1];
