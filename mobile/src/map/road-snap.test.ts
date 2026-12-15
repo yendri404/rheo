@@ -69,20 +69,46 @@ describe('extractRoadCandidates', () => {
 });
 
 describe('snapToNearestRoad', () => {
-  it('prioritizes a primary avenue over a slightly closer minor side street', () => {
+  it('snaps to the closest drivable street without prioritizing road classes, even under weak GPS', () => {
     const candidates = extractRoadCandidates([
       // Primary avenue running east-west at y = 0 m
       makeRoad('primary', [offsetPoint(-200, 0), offsetPoint(200, 0)], { name: 'Av. Libertador' }),
       // Minor side street running east-west at y = 20 m
       makeRoad('minor', [offsetPoint(-200, 20), offsetPoint(200, 20)], { name: 'Calle Paralela' }),
+      // Service street running east-west at y = 40 m
+      makeRoad('service', [offsetPoint(-200, 40), offsetPoint(200, 40)], { name: 'Calle de Servicio' }),
     ]);
 
-    // GPS drifts to y = 12 m (12 m from primary, 8 m from minor -> primary still wins due to 16 m minor penalty)
-    const [lng, lat] = offsetPoint(0, 12);
+    // At y = 12 m (12 m from primary, 8 m from minor), closer minor street wins regardless of class or accuracy
+    const [lng1, lat1] = offsetPoint(0, 12);
+    const snappedMinor = snapToNearestRoad(candidates, { lat: lat1, lng: lng1 }, { accuracy: 45 });
+    assert.ok(snappedMinor !== null);
+    assert.equal(snappedMinor.roadClass, 'minor');
+    assert.equal(snappedMinor.name, 'Calle Paralela');
+
+    // At y = 34 m (6 m from service, 14 m from minor), closer service street wins
+    const [lng2, lat2] = offsetPoint(0, 34);
+    const snappedService = snapToNearestRoad(candidates, { lat: lat2, lng: lng2 }, { accuracy: 45 });
+    assert.ok(snappedService !== null);
+    assert.equal(snappedService.roadClass, 'service');
+    assert.equal(snappedService.name, 'Calle de Servicio');
+  });
+
+  it('does not penalize ramps or tunnels over further surface roads', () => {
+    const candidates = extractRoadCandidates([
+      makeRoad('primary', [offsetPoint(-200, 0), offsetPoint(200, 0)], { name: 'Av. Superficie' }),
+      makeRoad('primary', [offsetPoint(-200, 12), offsetPoint(200, 12)], {
+        name: 'Enlace',
+        ramp: 1,
+        brunnel: 'tunnel',
+      }),
+    ]);
+
+    // At y = 8 m (4 m from ramp/tunnel vs 8 m from surface), closer ramp/tunnel wins
+    const [lng, lat] = offsetPoint(0, 8);
     const snapped = snapToNearestRoad(candidates, { lat, lng });
     assert.ok(snapped !== null);
-    assert.equal(snapped.roadClass, 'primary');
-    assert.equal(snapped.name, 'Av. Libertador');
+    assert.equal(snapped.name, 'Enlace');
   });
 
   it('switches cleanly onto a residential street once the driver turns well onto it', () => {
@@ -121,11 +147,11 @@ describe('snapToNearestRoad', () => {
     assert.ok(eastbound.position.lat < BASE_LAT, 'should snap to southern eastbound lane');
   });
 
-  it('applies continuity hysteresis across vector tile splits without ping-ponging', () => {
+  it('applies continuity hysteresis across vector tile splits and class transitions without ping-ponging', () => {
     const candidates = extractRoadCandidates([
-      // Split avenue segments (simulating a tile boundary at x = 0)
-      makeRoad('primary', [offsetPoint(-200, 0), offsetPoint(0, 0)], { name: 'Av. Principal' }),
-      makeRoad('primary', [offsetPoint(0, 0), offsetPoint(200, 0)], { name: 'Av. Principal' }),
+      // Split road segments changing class across a tile/intersection boundary at x = 0 (unnamed)
+      makeRoad('tertiary', [offsetPoint(-200, 0), offsetPoint(0, 0)]),
+      makeRoad('minor', [offsetPoint(0, 0), offsetPoint(200, 0)]),
       // Cross street at x = 20 m
       makeRoad('primary', [offsetPoint(20, -100), offsetPoint(20, 100)], { name: 'Av. Transversal' }),
     ]);
@@ -133,21 +159,25 @@ describe('snapToNearestRoad', () => {
     const [lng1, lat1] = offsetPoint(-10, 2);
     const prev = snapToNearestRoad(candidates, { lat: lat1, lng: lng1 }, { travelHeading: 90 });
     assert.ok(prev !== null);
+    assert.equal(prev.roadClass, 'tertiary');
 
-    // At x = 19 m, y = 4 m (closer to cross street x=20 at 1 m vs y=0 at 4 m), continuity keeps Av. Principal
+    // At x = 19 m, y = 4 m (closer to cross street x=20 at 1 m vs y=0 at 4 m), geometric continuity keeps the straight road
     const [lng2, lat2] = offsetPoint(19, 4);
     const next = snapToNearestRoad(candidates, { lat: lat2, lng: lng2 }, { previous: prev });
     assert.ok(next !== null);
-    assert.equal(next.name, 'Av. Principal');
+    assert.equal(next.roadClass, 'minor');
   });
 
-  it('rejects service roads beyond 20 m and rejects all roads beyond weak-GPS snap ceiling', () => {
-    const candidates = extractRoadCandidates([
-      makeRoad('service', [offsetPoint(-100, 0), offsetPoint(100, 0)]),
+  it('snaps service roads using the same distance ceiling as other roads and rejects roads beyond the ceiling', () => {
+    const serviceOnly = extractRoadCandidates([
+      makeRoad('service', [offsetPoint(-100, 0), offsetPoint(100, 0)], { name: 'Acceso' }),
     ]);
 
+    // 25 m away: service road snaps under the standard 50 m ceiling (no special 20 m cap)
     const [lng25, lat25] = offsetPoint(0, 25);
-    assert.equal(snapToNearestRoad(candidates, { lat: lat25, lng: lng25 }), null);
+    const snapped25 = snapToNearestRoad(serviceOnly, { lat: lat25, lng: lng25 });
+    assert.ok(snapped25 !== null);
+    assert.equal(snapped25.roadClass, 'service');
 
     const primaryOnly = extractRoadCandidates([
       makeRoad('primary', [offsetPoint(-100, 0), offsetPoint(100, 0)]),

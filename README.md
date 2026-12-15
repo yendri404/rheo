@@ -272,7 +272,10 @@ Run these from `backend/` (pass `--api https://...` to target a deployed server)
 - **Manage users from the CLI:**
   ```bash
   npm run user:create -- --email ana@example.com --password secret123 --name "Ana" --address "Calle 1" --role passenger --company Eureka
+  npm run user:import -- --file scripts/users-template.csv --dry-run
+  npm run user:import -- --file users.csv --skip-existing
   npm run user:set-role -- --email ana@example.com --role driver
   ```
+  *(Inside Docker: `docker compose exec -T api node scripts/import-users.ts - < users.csv`, or print a fresh template with `npm run user:import -- --template > users.csv`.)*
 
 </details>

@@ -44,24 +44,8 @@ export type DrivableRoadClass =
   | 'minor'
   | 'service';
 
-/**
- * Distance-equivalent penalty (meters) prioritizing avenidas y calles principales over side streets.
- * A primary/trunk road ~15 m further than a minor street still wins, while turning onto a minor
- * street > ~16 m clear of the avenue switches smoothly.
- */
-export const ROAD_CLASS_PENALTY_METERS: Record<DrivableRoadClass, number> = {
-  motorway: 0,
-  trunk: 0,
-  primary: 0,
-  secondary: 3,
-  tertiary: 6,
-  minor: 16,
-  service: 28,
-};
-
 export const STREET_SNAP_BASE_MAX_METERS = 50;
 export const STREET_SNAP_WEAK_GPS_MAX_METERS = 65;
-export const SERVICE_ROAD_MAX_METERS = 20;
 
 export type GeoJsonFeatureLike = {
   id?: string | number;
@@ -114,16 +98,6 @@ const DRIVABLE_CLASS_MAP: Record<string, DrivableRoadClass> = {
   street_limited: 'minor',
   service: 'service',
 };
-
-function isMajorRoadClass(roadClass: DrivableRoadClass): boolean {
-  return (
-    roadClass === 'motorway' ||
-    roadClass === 'trunk' ||
-    roadClass === 'primary' ||
-    roadClass === 'secondary' ||
-    roadClass === 'tertiary'
-  );
-}
 
 /** True when two positions are equal within floating-point tolerance (~1 cm). */
 export function sameLatLng(a: LatLng | null, b: LatLng | null, eps = 1e-7): boolean {
@@ -356,10 +330,10 @@ function crossTrackMeters(point: LatLng, segStart: [number, number], segEnd: [nu
 }
 
 /**
- * Snaps `point` onto the best nearby drivable street segment, prioritizing avenidas y calles
- * principales (`motorway`, `trunk`, `primary`, `secondary`, `tertiary`) over minor/service roads,
- * aligning with travel heading and one-way carriageways, and applying street-continuity hysteresis
- * to avoid ping-ponging at intersections.
+ * Snaps `point` onto the nearest drivable street segment without road-class priorities,
+ * treating all drivable streets equally by distance while still aligning with travel heading
+ * and one-way carriageways and applying street-continuity hysteresis to avoid ping-ponging
+ * at intersections.
  */
 export function snapToNearestRoad(
   candidates: ReadonlyArray<RoadCandidate>,
@@ -384,7 +358,6 @@ export function snapToNearestRoad(
 
   const latMargin = (maxDist + 20) / 111_000;
   const lngMargin = latMargin / Math.max(0.2, Math.cos((point.lat * Math.PI) / 180));
-  const weakGps = accuracy !== null && accuracy >= 30;
   const prevNear = previous !== null && distanceMeters(previous.position, point) <= 80;
 
   let best: StreetSnapResult | null = null;
@@ -403,7 +376,6 @@ export function snapToNearestRoad(
 
     const { seg, proj, dist } = projectOntoPolyline(candidate.coordinates, point);
     if (dist > maxDist) continue;
-    if (candidate.roadClass === 'service' && dist > SERVICE_ROAD_MAX_METERS) continue;
 
     const segBear = segmentBearing(candidate.coordinates, seg);
     let roadBearing = segBear ?? 0;
@@ -416,12 +388,6 @@ export function snapToNearestRoad(
           ? segBear
           : reverse;
     }
-
-    const classPenalty =
-      ROAD_CLASS_PENALTY_METERS[candidate.roadClass] +
-      (weakGps ? (candidate.roadClass === 'minor' ? 4 : candidate.roadClass === 'service' ? 8 : 0) : 0);
-    const rampPenalty = candidate.isRamp ? 6 : 0;
-    const tunnelPenalty = candidate.isTunnel ? 5 : 0;
 
     let headingPenalty = 0;
     if (travelHeading !== null && segBear !== null) {
@@ -437,11 +403,7 @@ export function snapToNearestRoad(
     let continuityBonus = 0;
     if (prevNear && previous) {
       const sameName = candidate.name !== null && previous.name !== null && candidate.name === previous.name;
-      const sameTier =
-        candidate.roadClass === previous.roadClass ||
-        (isMajorRoadClass(candidate.roadClass) && isMajorRoadClass(previous.roadClass));
       const matchesGeometry =
-        sameTier &&
         axisAngleDiff(roadBearing, previous.roadBearing) <= 25 &&
         crossTrackMeters(previous.position, candidate.coordinates[seg]!, candidate.coordinates[seg + 1]!) <= 14;
 
@@ -450,7 +412,7 @@ export function snapToNearestRoad(
       }
     }
 
-    const score = dist + classPenalty + rampPenalty + tunnelPenalty + headingPenalty - continuityBonus;
+    const score = dist + headingPenalty - continuityBonus;
     if (!best || score < best.score || (score === best.score && dist < best.distanceMeters)) {
       best = {
         position: { lat: proj[1], lng: proj[0] },

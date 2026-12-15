@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "user:create": "node scripts/create-user.ts",
+    "user:import": "node scripts/import-users.ts",
     "seed": "node scripts/seed.ts",
     "user:set-role": "node scripts/set-role.ts",
     "simulate:driver": "node scripts/simulate-driver.ts",
