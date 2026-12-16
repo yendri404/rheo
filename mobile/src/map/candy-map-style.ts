@@ -1,5 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import { buildMapStyleFromPalette, type RheoMapPalette } from './map-style.ts';
+import { buildMapStyleFromPalette, type MapStyleOptions, type RheoMapPalette } from './map-style.ts';
 
 /**
  * "Piruleta Caramelo Remix" — ultra-colorful lollipop/candy flat 2D map theme for the PWA.
@@ -87,8 +87,8 @@ export const CANDY_MAP_PALETTE = {
 } as const satisfies RheoMapPalette;
 
 /** Returns a fresh MapLibre Style v8 specification for the "Piruleta Caramelo Remix" map theme. */
-export function createCandyMapStyle(): StyleSpecification {
-  return buildMapStyleFromPalette(CANDY_MAP_PALETTE, 'Rheo Piruleta Caramelo Remix');
+export function createCandyMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'>): StyleSpecification {
+  return buildMapStyleFromPalette(CANDY_MAP_PALETTE, 'Rheo Piruleta Caramelo Remix', options);
 }
 
 /** Stable pre-serialized Style JSON string for the candy map theme. */

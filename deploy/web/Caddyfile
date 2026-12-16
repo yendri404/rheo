@@ -24,9 +24,9 @@
 
 		# Hashed build output never changes; everything else (index.html, sw.js, manifest) must revalidate
 		# so a new deploy reaches installed PWAs.
-		@immutable path /_expo/static/*
+		@immutable path /_expo/static/* /map-fonts/*
 		header @immutable Cache-Control "public, max-age=31536000, immutable"
-		@mutable not path /_expo/static/*
+		@mutable not path /_expo/static/* /map-fonts/*
 		header @mutable Cache-Control "no-cache"
 
 		# Single-page app: unknown paths load the app shell and Expo Router takes over.

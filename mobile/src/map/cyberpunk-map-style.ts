@@ -1,5 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import { buildMapStyleFromPalette, type RheoMapPalette } from './map-style.ts';
+import { buildMapStyleFromPalette, type MapStyleOptions, type RheoMapPalette } from './map-style.ts';
 
 /**
  * "Cyberpunk Neon" — midnight obsidian grid with electric cyan, hot magenta, and high-voltage
@@ -81,8 +81,9 @@ export const CYBERPUNK_MAP_PALETTE = {
 } as const satisfies RheoMapPalette;
 
 /** Returns a fresh MapLibre Style v8 specification for the "Cyberpunk Neon" map theme. */
-export function createCyberpunkMapStyle(): StyleSpecification {
+export function createCyberpunkMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'>): StyleSpecification {
   return buildMapStyleFromPalette(CYBERPUNK_MAP_PALETTE, 'Rheo Cyberpunk Neon', {
+    ...options,
     waterOutlineWidth: 1.4,
     waterOutlineMinzoom: 6,
     waterOutlineOpacity: 0.9,

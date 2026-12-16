@@ -1,5 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import { buildMapStyleFromPalette, type RheoMapPalette } from './map-style.ts';
+import { buildMapStyleFromPalette, type MapStyleOptions, type RheoMapPalette } from './map-style.ts';
 
 /**
  * "Mapa Pirata" — antique Caribbean parchment & sepia-ink nautical treasure chart for the PWA
@@ -82,8 +82,9 @@ export const PIRATE_MAP_PALETTE = {
 } as const satisfies RheoMapPalette;
 
 /** Returns a fresh MapLibre Style v8 specification for the "Mapa Pirata" treasure-chart theme. */
-export function createPirateMapStyle(): StyleSpecification {
+export function createPirateMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'>): StyleSpecification {
   return buildMapStyleFromPalette(PIRATE_MAP_PALETTE, 'Rheo Mapa Pirata', {
+    ...options,
     italicLabels: true,
     waterOutlineWidth: 1.8,
     waterOutlineMinzoom: 4,

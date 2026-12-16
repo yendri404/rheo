@@ -132,4 +132,23 @@ describe('alternate PWA map themes & createWebMapStyle', () => {
     assert.equal(createWebMapStyle('cyberpunk').name, 'Rheo Cyberpunk Neon');
     assert.equal(createWebMapStyle('pirata').name, 'Rheo Mapa Pirata');
   });
+
+  it('wires valid Comfortaa font-faces into every PWA theme when an HTTP origin is available', () => {
+    for (const theme of [undefined, 'candy', 'cyberpunk', 'pirate']) {
+      const style = createWebMapStyle(theme, 'https://rheo.example.com/');
+      const errors = validateStyleMin(style as never);
+      assert.deepEqual(
+        errors.map((e) => e.message),
+        [],
+      );
+      const fontFaces = style['font-faces'];
+      assert.ok(fontFaces, `Expected font-faces on theme ${String(theme)}`);
+      const bold = fontFaces['Noto Sans Bold'];
+      assert.ok(Array.isArray(bold) && bold[0]?.url === 'https://rheo.example.com/map-fonts/Comfortaa_700Bold.ttf');
+      const regular = fontFaces['Noto Sans Regular'];
+      assert.ok(
+        Array.isArray(regular) && regular[0]?.url === 'https://rheo.example.com/map-fonts/Comfortaa_400Regular.ttf',
+      );
+    }
+  });
 });

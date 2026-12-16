@@ -1,7 +1,7 @@
 import type { StyleSpecification } from 'maplibre-gl';
 import { createCandyMapStyle } from './candy-map-style.ts';
 import { createCyberpunkMapStyle } from './cyberpunk-map-style.ts';
-import { createRheoMapStyle } from './map-style.ts';
+import { createComfortaaFontFaces, createRheoMapStyle } from './map-style.ts';
 import { createPirateMapStyle } from './pirate-map-style.ts';
 
 export type WebMapTheme = 'default' | 'candy' | 'cyberpunk' | 'pirate';
@@ -30,19 +30,29 @@ export function resolveWebMapTheme(rawTheme: string | undefined): WebMapTheme {
   return THEME_ALIASES[normalized] ?? 'default';
 }
 
+function defaultWebOrigin(): string | null {
+  const loc = (globalThis as { location?: { origin?: string } }).location;
+  const origin = loc?.origin;
+  return typeof origin === 'string' && /^https?:\/\//i.test(origin) ? origin : null;
+}
+
 /**
- * Returns the active PWA MapLibre style based on `EXPO_PUBLIC_MAP_THEME`.
- * Defaults to `createRheoMapStyle()` when unset or unknown.
+ * Returns the active PWA MapLibre style based on `EXPO_PUBLIC_MAP_THEME`, wired with Rheo's own
+ * Comfortaa font faces (served from `/map-fonts/`). Defaults to `createRheoMapStyle()` when unset.
  */
-export function createWebMapStyle(rawTheme: string | undefined = process.env.EXPO_PUBLIC_MAP_THEME): StyleSpecification {
+export function createWebMapStyle(
+  rawTheme: string | undefined = process.env.EXPO_PUBLIC_MAP_THEME,
+  origin: string | null = defaultWebOrigin(),
+): StyleSpecification {
+  const options = origin ? { fontFaces: createComfortaaFontFaces(origin) } : undefined;
   switch (resolveWebMapTheme(rawTheme)) {
     case 'candy':
-      return createCandyMapStyle();
+      return createCandyMapStyle(options);
     case 'cyberpunk':
-      return createCyberpunkMapStyle();
+      return createCyberpunkMapStyle(options);
     case 'pirate':
-      return createPirateMapStyle();
+      return createPirateMapStyle(options);
     default:
-      return createRheoMapStyle();
+      return createRheoMapStyle(options);
   }
 }

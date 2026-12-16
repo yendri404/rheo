@@ -1,4 +1,10 @@
-import type { DataDrivenPropertyValueSpecification, ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type {
+  DataDrivenPropertyValueSpecification,
+  ExpressionSpecification,
+  FontFacesSpecification,
+  LayerSpecification,
+  StyleSpecification,
+} from 'maplibre-gl';
 
 /**
  * Custom flat 2D MapLibre Style Specification crafted from scratch for Rheo.
@@ -22,6 +28,39 @@ import type { DataDrivenPropertyValueSpecification, ExpressionSpecification, Lay
 
 export const OPENFREEMAP_TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 export const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+
+/**
+ * Unicode ranges covered by `@expo-google-fonts/comfortaa` (Latin, Latin-Ext, Greek, Cyrillic,
+ * Vietnamese, punctuation, arrows, currency). Any character outside these ranges automatically
+ * falls back to OpenFreeMap's `glyphs` PBFs.
+ */
+export const COMFORTAA_UNICODE_RANGES = [
+  'U+0000-02BA',
+  'U+02BB-02FF',
+  'U+0300-03FF',
+  'U+0400-052F',
+  'U+1E00-1EFF',
+  'U+2000-206F',
+  'U+20A0-20CF',
+  'U+2100-214F',
+] as const;
+
+/**
+ * Builds a MapLibre `font-faces` declaration that maps the style's font stacks to Rheo's own
+ * Comfortaa TTF files served from `/map-fonts/` (copied by `scripts/sync-maplibre-worker.mjs`).
+ * Also upgrades passenger pill labels (`Noto Sans Bold`) on the web map automatically.
+ */
+export function createComfortaaFontFaces(origin: string): FontFacesSpecification {
+  const base = origin.replace(/\/+$/, '');
+  const regular = `${base}/map-fonts/Comfortaa_400Regular.ttf`;
+  const bold = `${base}/map-fonts/Comfortaa_700Bold.ttf`;
+  const ranges = [...COMFORTAA_UNICODE_RANGES];
+  return {
+    'Noto Sans Regular': [{ url: regular, 'unicode-range': ranges }],
+    'Noto Sans Bold': [{ url: bold, 'unicode-range': ranges }],
+    'Noto Sans Italic': [{ url: regular, 'unicode-range': ranges }],
+  };
+}
 
 const OPENMAPTILES_SOURCE = 'openmaptiles';
 
@@ -344,6 +383,8 @@ export type MapStyleOptions = {
   waterOutlineMinzoom?: number;
   /** Opacity of water border strokes (defaults to 0.65). */
   waterOutlineOpacity?: number;
+  /** Optional MapLibre GL JS `font-faces` overrides (e.g. Comfortaa TTFs on web). */
+  fontFaces?: FontFacesSpecification;
 };
 
 function buildMapLayers(p: RheoMapPalette, options?: MapStyleOptions): LayerSpecification[] {
@@ -1457,6 +1498,7 @@ export function buildMapStyleFromPalette(
       },
     },
     glyphs: OPENFREEMAP_GLYPHS_URL,
+    ...(options?.fontFaces ? { 'font-faces': options.fontFaces } : {}),
     layers: buildMapLayers(palette, options),
   };
 }
@@ -1464,8 +1506,8 @@ export function buildMapStyleFromPalette(
 /**
  * Returns a fresh MapLibre Style v8 specification object for Rheo's default flat branded map.
  */
-export function createRheoMapStyle(): StyleSpecification {
-  return buildMapStyleFromPalette(RHEO_MAP_PALETTE, 'Rheo Flat');
+export function createRheoMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'>): StyleSpecification {
+  return buildMapStyleFromPalette(RHEO_MAP_PALETTE, 'Rheo Flat', options);
 }
 
 /** Stable pre-serialized Style JSON string for `@maplibre/maplibre-react-native`'s `<Map mapStyle={...} />`. */
