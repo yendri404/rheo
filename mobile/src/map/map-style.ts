@@ -44,78 +44,78 @@ const LABEL_SPANISH: ExpressionSpecification = [
 ];
 
 export const RHEO_MAP_PALETTE = {
-  // Ground & landuse (anchored on Main UI.svg `#EAF0F1`, deepened for crisp contrast)
-  land: '#DCE7E9',
-  residential: '#D3E1E4',
-  industrial: '#CCDADF',
-  campus: '#C8DFDC',
-  hospital: '#DDDEE2',
-  sand: '#E4DFC9',
+  // Ground & landuse (calm flat blocks from v1, anchored on Main UI.svg `#EAF0F1`)
+  land: '#E4ECEE',
+  residential: '#DFE9EB',
+  industrial: '#DAE5E7',
+  campus: '#D4E6E3',
+  hospital: '#E2E7E8',
+  sand: '#E6E4D4',
 
-  // Nature & parks (richer flat sage-mint derived from `#2D8665`)
-  park: '#A9D6C3',
-  parkOutline: '#89C1AA',
-  grass: '#9ED1BC',
-  wood: '#94C9B3',
-  cemetery: '#B3D3C7',
-  wetland: '#99C9C4',
+  // Nature & parks (lively flat sage-mint derived from `#2D8665`, not pale)
+  park: '#B1DBCA',
+  parkOutline: '#8FC7B0',
+  grass: '#A6D5C1',
+  wood: '#9BCFB8',
+  cemetery: '#BCD9CE',
+  wetland: '#A2CFCB',
 
-  // Water (rich flat slate-teal derived from `#A7BCBE` / `#477678`)
-  water: '#80B8C3',
-  waterStroke: '#609DA9',
-  waterTunnel: '#A2CBD3',
+  // Water (crisp flat slate-teal derived from `#A7BCBE` / `#477678`)
+  water: '#85BDC8',
+  waterStroke: '#65A1AD',
+  waterTunnel: '#A6CED6',
 
-  // Flat 2D buildings (clear architectural blocks)
-  buildingFill: '#C0D3D7',
-  buildingOutline: '#A4BBC0',
+  // Flat 2D buildings (subtle architectural blocks, never loud)
+  buildingFill: '#D4E1E3',
+  buildingOutline: '#C4D5D8',
 
   // Aeroways
-  aerodrome: '#CEDCE0',
-  runway: '#B0C4C9',
+  aerodrome: '#DCE6E8',
+  runway: '#C5D5D9',
 
-  // Road hierarchy:
-  // - Local streets: crisp white
-  // - Secondary/tertiary avenues: soft warm cream (derived from `#FFC105`)
-  // - Primary/trunk avenues: calm flat Rheo amber-butter (`#FFC105` softened)
-  // - Motorways: branded slate-teal (`#A7BCBE` / `#477678`)
-  path: '#B5C8CC',
-  pedestrianArea: '#E8F0F1',
-  serviceFill: '#F2F6F7',
-  serviceCasing: '#B8CCCF',
+  // Monochromatic Rheo road progression (same clean family, stepping up gently in saturation):
+  // - Local streets: pure white
+  // - Secondary/tertiary avenues: white with a gentle mint-sage tint
+  // - Primary/trunk avenues: one step richer in the same mint-sage tone
+  // - Motorways: deeper slate-teal derived from `#A7BCBE` / `#477678`
+  path: '#C2D3D6',
+  pedestrianArea: '#EDF3F4',
+  serviceFill: '#F4F8F8',
+  serviceCasing: '#CDDCE0',
   minorFill: '#FFFFFF',
-  minorCasing: '#A8BFC4',
-  secondaryFill: '#FBF1CD',
-  secondaryCasing: '#C7BA8B',
-  primaryFill: '#F8DF8A',
-  primaryCasing: '#C7A648',
-  linkFill: '#FAF0C4',
-  linkCasing: '#C4B176',
-  motorwayFill: '#8DB3B9',
-  motorwayCasing: '#557D84',
-  motorwayLinkFill: '#A3C2C7',
-  motorwayLinkCasing: '#688E94',
-  tunnelFill: '#E6EEEF',
-  tunnelSecondaryFill: '#F2EBD0',
-  tunnelPrimaryFill: '#EFE0A8',
-  tunnelMotorwayFill: '#AFC9CE',
-  tunnelCasing: '#8AA6AB',
-  bridgeCasing: '#5C7E84',
-  rail: '#8CA7AC',
-  onewayArrow: '#3B6668',
+  minorCasing: '#C1D3D6',
+  secondaryFill: '#EDF7F4',
+  secondaryCasing: '#A4C2C2',
+  primaryFill: '#D5EDE6',
+  primaryCasing: '#7BA8A2',
+  linkFill: '#E0F1EC',
+  linkCasing: '#90B6B2',
+  motorwayFill: '#9BC0C5',
+  motorwayCasing: '#5E868C',
+  motorwayLinkFill: '#B2CFD3',
+  motorwayLinkCasing: '#71979D',
+  tunnelFill: '#EBF2F3',
+  tunnelSecondaryFill: '#E5F0ED',
+  tunnelPrimaryFill: '#D4E6E1',
+  tunnelMotorwayFill: '#B3CCD0',
+  tunnelCasing: '#9AB3B8',
+  bridgeCasing: '#6C8E94',
+  rail: '#93AEB3',
+  onewayArrow: '#3F6C6E',
 
   // Boundaries
-  boundaryCountry: '#6E8E93',
-  boundaryState: '#96B1B6',
+  boundaryCountry: '#76959A',
+  boundaryState: '#A4BCC0',
 
   // Typography (anchored on `#22393A`, `#477678`, `#2D8665`)
   textPrimary: '#22393A',
-  textSecondary: '#3A6567',
-  textMuted: '#4C7678',
-  textPark: '#21674D',
-  textWater: '#2C5E67',
+  textSecondary: '#3E6A6C',
+  textMuted: '#517B7D',
+  textPark: '#22694E',
+  textWater: '#2F626B',
   haloLight: '#FFFFFF',
-  haloLand: '#E5EEF0',
-  haloWater: '#B8D8DE',
+  haloLand: '#EAF0F1',
+  haloWater: '#BEDCE2',
 } as const;
 
 const NOT_BRUNNEL: ExpressionSpecification = [
