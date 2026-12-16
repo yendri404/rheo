@@ -15,6 +15,7 @@ import {
   PASSENGER_ICON_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
+import { createRheoMapStyle } from './map-style';
 import type { LatLng } from './proximity';
 
 export type DriverMapProps = {
@@ -29,8 +30,6 @@ export type DriverMapProps = {
   height?: number | 'fill';
 };
 
-/** Free vector tiles, no API key (https://openfreemap.org). */
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const ZOOM = 15;
 const MAP_HEIGHT = 320;
 /** Never zoom in further than this when framing driver + passenger (they may be a few meters apart). */
@@ -149,7 +148,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     if (!container) return;
     const map = new MapLibreMap({
       container,
-      style: MAP_STYLE,
+      style: createRheoMapStyle(),
       center: [-66.9146, 10.5061],
       zoom: ZOOM,
       pitch: 0,

@@ -1,6 +1,6 @@
 import { Camera, GeoJSONSource, Images, Layer, Map, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearingDegrees } from '../location/heading';
@@ -27,6 +27,7 @@ import {
   PASSENGER_TEXT_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
+import { RHEO_MAP_STYLE_JSON } from './map-style';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
@@ -42,11 +43,122 @@ import {
 } from './road-snap';
 import { useDrivingRoute } from './use-driving-route';
 
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
 const CARACAS: [number, number] = [-66.9146, 10.5061];
+const INITIAL_VIEW_STATE = { center: CARACAS, zoom: 15 } as const;
+/** Minimum displacement before re-running native `queryRenderedFeatures` when cached roads already snapped. */
+const ROAD_QUERY_MIN_MOVE_METERS = 15;
+
+const MemoLayer = memo(Layer);
+
+const ROUTE_LINE_LAYOUT = { 'line-join': 'round', 'line-cap': 'round' } as const;
+const ROUTE_CASING_PAINT = { 'line-color': colors.primary, 'line-width': 8, 'line-opacity': 0.5 } as const;
+const ROUTE_LINE_PAINT = { 'line-color': colors.primaryLight, 'line-width': 5.5, 'line-opacity': 0.85 } as const;
+const PASSENGERS_HITBOX = { top: 28, right: 28, bottom: 28, left: 28 } as const;
+
+const PASSENGER_ICONS_LAYOUT = {
+  'icon-image': [
+    'case',
+    ['==', ['get', 'hasHeading'], true],
+    MARKER_IMAGE_IDS.passenger,
+    MARKER_IMAGE_IDS.passengerDot,
+  ],
+  'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
+  'icon-rotate': ['get', 'heading'],
+  'icon-rotation-alignment': 'map',
+  'icon-pitch-alignment': 'map',
+  'icon-anchor': 'center',
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+  'symbol-sort-key': ['get', 'sortKey'],
+} as const;
+
+const PASSENGER_TAILS_LAYOUT = {
+  'icon-image': [
+    'match',
+    ['get', 'tier'],
+    'selected',
+    MARKER_IMAGE_IDS.tailSelected,
+    MARKER_IMAGE_IDS.tailOther,
+  ],
+  'icon-anchor': 'bottom',
+  'icon-offset': [0, -15],
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+  'symbol-sort-key': ['get', 'sortKey'],
+} as const;
+
+const PASSENGER_LABELS_LAYOUT = {
+  'icon-image': [
+    'match',
+    ['get', 'tier'],
+    'selected',
+    MARKER_IMAGE_IDS.pillSelected,
+    'nearest',
+    MARKER_IMAGE_IDS.pillNearest,
+    MARKER_IMAGE_IDS.pillOther,
+  ],
+  'icon-text-fit': 'both',
+  'icon-text-fit-padding': [5, 11, 5, 11],
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+  'text-field': ['get', 'displayText'],
+  'text-font': ['Noto Sans Bold'],
+  'text-size': PASSENGER_TEXT_SIZE_EXPRESSION as unknown as number,
+  'text-anchor': 'bottom',
+  'text-offset': [0, -2.0],
+  'text-allow-overlap': true,
+  'text-ignore-placement': true,
+  'symbol-sort-key': ['get', 'sortKey'],
+} as const;
+
+const PASSENGER_LABELS_PAINT = {
+  'text-color': ['match', ['get', 'tier'], 'selected', colors.dark, colors.white],
+} as const;
+
+const DRIVER_ICON_LAYOUT = {
+  'icon-image': MARKER_IMAGE_IDS.driver,
+  'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
+  'icon-rotate': ['get', 'heading'],
+  'icon-rotation-alignment': 'map',
+  'icon-pitch-alignment': 'map',
+  'icon-anchor': 'center',
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+} as const;
+
+const ROUTE_LAYERS = [
+  <MemoLayer
+    key="casing"
+    id="driving-route-casing"
+    type="line"
+    layout={ROUTE_LINE_LAYOUT as never}
+    paint={ROUTE_CASING_PAINT as never}
+  />,
+  <MemoLayer
+    key="line"
+    id="driving-route-line"
+    type="line"
+    layout={ROUTE_LINE_LAYOUT as never}
+    paint={ROUTE_LINE_PAINT as never}
+  />,
+];
+
+const PASSENGER_LAYERS = [
+  <MemoLayer key="icons" id="passenger-icons" type="symbol" layout={PASSENGER_ICONS_LAYOUT as never} />,
+  <MemoLayer key="tails" id="passenger-tails" type="symbol" layout={PASSENGER_TAILS_LAYOUT as never} />,
+  <MemoLayer
+    key="labels"
+    id="passenger-labels"
+    type="symbol"
+    layout={PASSENGER_LABELS_LAYOUT as never}
+    paint={PASSENGER_LABELS_PAINT as never}
+  />,
+];
+
+const DRIVER_ICON_LAYER = <MemoLayer id="driver-icon" type="symbol" layout={DRIVER_ICON_LAYOUT as never} />;
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const MAP_IMAGES = {
@@ -115,6 +227,7 @@ export function NativePassengersMap({
   const alignToRouteRef = useRef(false);
   const [alignToRoute, setAlignToRoute] = useState(false);
   const roadCacheRef = useRef(createRoadCandidateCache());
+  const lastRoadQueryPosRef = useRef<LatLng | null>(null);
   const [streetSnap, setStreetSnap] = useState<StreetSnapResult | null>(null);
   const streetSnapRef = useRef<StreetSnapResult | null>(null);
   const snapRequestIdRef = useRef(0);
@@ -204,29 +317,37 @@ export function NativePassengersMap({
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     try {
-      const [pt, zoom] = await Promise.all([map.project([pos.lng, pos.lat]), map.getZoom()]);
-      if (snapRequestIdRef.current !== reqId) return;
-      const radiusPx = searchRadiusPixels(pos.lat, zoom);
-      const { width, height: h } = mapSizeRef.current;
-      if (
-        width > 0 &&
-        h > 0 &&
-        pt[0] >= -radiusPx &&
-        pt[0] <= width + radiusPx &&
-        pt[1] >= -radiusPx &&
-        pt[1] <= h + radiusPx
-      ) {
-        const features = (await map.queryRenderedFeatures(
-          [
-            [pt[0] - radiusPx, pt[1] - radiusPx],
-            [pt[0] + radiusPx, pt[1] + radiusPx],
-          ],
-          { layers: [...DRIVABLE_ROAD_LAYER_IDS] },
-        )) as unknown as GeoJsonFeatureLike[];
+      const lastQueried = lastRoadQueryPosRef.current;
+      const shouldQueryMap =
+        streetSnapRef.current === null ||
+        lastQueried === null ||
+        distanceMeters(lastQueried, pos) >= ROAD_QUERY_MIN_MOVE_METERS;
+      if (shouldQueryMap) {
+        const [pt, zoom] = await Promise.all([map.project([pos.lng, pos.lat]), map.getZoom()]);
         if (snapRequestIdRef.current !== reqId) return;
-        const extracted = extractRoadCandidates(features);
-        if (extracted.length > 0) {
-          roadCacheRef.current.add(extracted, pos);
+        const radiusPx = searchRadiusPixels(pos.lat, zoom);
+        const { width, height: h } = mapSizeRef.current;
+        if (
+          width > 0 &&
+          h > 0 &&
+          pt[0] >= -radiusPx &&
+          pt[0] <= width + radiusPx &&
+          pt[1] >= -radiusPx &&
+          pt[1] <= h + radiusPx
+        ) {
+          const features = (await map.queryRenderedFeatures(
+            [
+              [pt[0] - radiusPx, pt[1] - radiusPx],
+              [pt[0] + radiusPx, pt[1] + radiusPx],
+            ],
+            { layers: [...DRIVABLE_ROAD_LAYER_IDS] },
+          )) as unknown as GeoJsonFeatureLike[];
+          if (snapRequestIdRef.current !== reqId) return;
+          const extracted = extractRoadCandidates(features);
+          if (extracted.length > 0) {
+            roadCacheRef.current.add(extracted, pos);
+            lastRoadQueryPosRef.current = { lat: pos.lat, lng: pos.lng };
+          }
         }
       }
       const next = snapToNearestRoad(roadCacheRef.current.values(), pos, {
@@ -247,6 +368,7 @@ export function NativePassengersMap({
   useEffect(() => () => {
     snapRequestIdRef.current += 1;
     roadCacheRef.current.clear();
+    lastRoadQueryPosRef.current = null;
     drivingHeadingRef.current.reset();
   }, []);
 
@@ -490,6 +612,11 @@ export function NativePassengersMap({
     }
   }, [passengers, reduceMotion, ready]);
 
+  const onMapLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height: h } = e.nativeEvent.layout;
+    setMapSize((prev) => (prev.width === width && prev.height === h ? prev : { width, height: h }));
+  }, []);
+
   const onRegionWillChange = useCallback(({ nativeEvent }: { nativeEvent: { userInteraction: boolean } }) => {
     if (!nativeEvent.userInteraction) return;
     cancelCameraTransition();
@@ -688,7 +815,7 @@ export function NativePassengersMap({
   const effectiveDriverHeading = useSmoothedAngle(rawDriverHeading, 220, reduceMotion) ?? rawDriverHeading;
   effectiveDriverHeadingRef.current = effectiveDriverHeading;
   useEffect(() => {
-    if (!ready || !alignToRouteRef.current) return;
+    if (!ready || !alignToRouteRef.current || !followRef.current) return;
     if (Date.now() < animatingUntilRef.current) return;
     const anchor = predictGlidePosition(glideRef.current, Date.now() + 150, shownRef.current ?? driverPosition);
     if (!anchor) return;
@@ -715,36 +842,23 @@ export function NativePassengersMap({
       <Map
         ref={mapRef}
         style={styles.fill}
-        onLayout={(e) => {
-          const { width, height: h } = e.nativeEvent.layout;
-          setMapSize((prev) => (prev.width === width && prev.height === h ? prev : { width, height: h }));
-        }}
-        mapStyle={MAP_STYLE}
+        onLayout={onMapLayout}
+        mapStyle={RHEO_MAP_STYLE_JSON}
         logo={false}
         compass={false}
         attribution={false}
         dragPan
         touchRotate
+        touchPitch={false}
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
         onDidFinishLoadingMap={onDidFinishLoadingMap}
       >
         <Images images={MAP_IMAGES} />
-        <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
+        <Camera ref={cameraRef} initialViewState={INITIAL_VIEW_STATE} />
         {ready && (
           <GeoJSONSource id="driving-route" data={routeGeoJson}>
-            <Layer
-              id="driving-route-casing"
-              type="line"
-              layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-              paint={{ 'line-color': colors.primary, 'line-width': 8, 'line-opacity': 0.5 }}
-            />
-            <Layer
-              id="driving-route-line"
-              type="line"
-              layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-              paint={{ 'line-color': colors.primaryLight, 'line-width': 5.5, 'line-opacity': 0.85 }}
-            />
+            {ROUTE_LAYERS}
           </GeoJSONSource>
         )}
         {ready && (
@@ -752,100 +866,14 @@ export function NativePassengersMap({
             id="passengers-source"
             data={passengersGeoJson}
             onPress={onPassengerPress}
-            hitbox={{ top: 28, right: 28, bottom: 28, left: 28 }}
+            hitbox={PASSENGERS_HITBOX}
           >
-            <Layer
-              id="passenger-icons"
-              type="symbol"
-              layout={{
-                'icon-image': [
-                  'case',
-                  ['==', ['get', 'hasHeading'], true],
-                  MARKER_IMAGE_IDS.passenger,
-                  MARKER_IMAGE_IDS.passengerDot,
-                ],
-                'icon-size': PASSENGER_ICON_SIZE_EXPRESSION as unknown as number,
-                'icon-rotate': ['get', 'heading'],
-                'icon-rotation-alignment': 'map',
-                'icon-pitch-alignment': 'map',
-                'icon-anchor': 'center',
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-                'symbol-sort-key': ['get', 'sortKey'],
-              }}
-            />
-            <Layer
-              id="passenger-tails"
-              type="symbol"
-              layout={{
-                'icon-image': [
-                  'match',
-                  ['get', 'tier'],
-                  'selected',
-                  MARKER_IMAGE_IDS.tailSelected,
-                  MARKER_IMAGE_IDS.tailOther,
-                ],
-                'icon-anchor': 'bottom',
-                'icon-offset': [0, -15],
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-                'symbol-sort-key': ['get', 'sortKey'],
-              }}
-            />
-            <Layer
-              id="passenger-labels"
-              type="symbol"
-              layout={{
-                'icon-image': [
-                  'match',
-                  ['get', 'tier'],
-                  'selected',
-                  MARKER_IMAGE_IDS.pillSelected,
-                  'nearest',
-                  MARKER_IMAGE_IDS.pillNearest,
-                  MARKER_IMAGE_IDS.pillOther,
-                ],
-                'icon-text-fit': 'both',
-                'icon-text-fit-padding': [5, 11, 5, 11],
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-                'text-field': ['get', 'displayText'],
-                'text-font': ['Noto Sans Bold'],
-                'text-size': PASSENGER_TEXT_SIZE_EXPRESSION as unknown as number,
-                'text-anchor': 'bottom',
-                'text-offset': [0, -2.0],
-                'text-allow-overlap': true,
-                'text-ignore-placement': true,
-                'symbol-sort-key': ['get', 'sortKey'],
-              }}
-              paint={{
-                'text-color': [
-                  'match',
-                  ['get', 'tier'],
-                  'selected',
-                  colors.dark,
-                  colors.white,
-                ],
-              }}
-            />
+            {PASSENGER_LAYERS}
           </GeoJSONSource>
         )}
         {ready && (
           <GeoJSONSource id="driver-source" data={driverGeoJson}>
-            <Layer
-              id="driver-icon"
-              type="symbol"
-              layout={{
-                'icon-image': MARKER_IMAGE_IDS.driver,
-                'icon-size': DRIVER_ICON_SIZE_EXPRESSION as unknown as number,
-                'icon-rotate': ['get', 'heading'],
-                'icon-rotation-alignment': 'map',
-                'icon-pitch-alignment': 'map',
-                'icon-anchor': 'center',
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true,
-              }}
-            />
+            {DRIVER_ICON_LAYER}
           </GeoJSONSource>
         )}
       </Map>

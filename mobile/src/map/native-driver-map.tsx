@@ -1,5 +1,5 @@
 import { Camera, GeoJSONSource, Images, Layer, Map, type CameraRef } from '@maplibre/maplibre-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { bearingDegrees } from '../location/heading';
@@ -14,16 +14,18 @@ import {
   PASSENGER_ICON_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
+import { RHEO_MAP_STYLE_JSON } from './map-style';
 import type { LatLng } from './proximity';
 
-/** Free vector tiles, no API key (https://openfreemap.org). Same style as the web map. */
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const MAP_HEIGHT = 320;
 const FIT_PADDING = { top: 64, bottom: 56, left: 44, right: 44 };
 /** Glide time between two GPS fixes; close to the driver's send interval so the pin never stops. */
 const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
 const CARACAS: [number, number] = [-66.9146, 10.5061];
+const INITIAL_VIEW_STATE = { center: CARACAS, zoom: 15 } as const;
+
+const MemoLayer = memo(Layer);
 
 const SELF_LAYER_LAYOUT = {
   'icon-image': [
@@ -51,6 +53,8 @@ const DRIVER_LAYER_LAYOUT = {
   'icon-allow-overlap': true,
   'icon-ignore-placement': true,
 } as const;
+
+const SELF_ICON_LAYER = <MemoLayer id="self-icon" type="symbol" layout={SELF_LAYER_LAYOUT as never} />;
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const MAP_IMAGES = {
@@ -176,6 +180,10 @@ export function NativeDriverMap({
   }
 
   const driverLayerPaint = useMemo(() => ({ 'icon-opacity': stale ? 0.45 : 1 }), [stale]);
+  const driverIconLayer = useMemo(
+    () => <MemoLayer id="driver-icon" type="symbol" layout={DRIVER_LAYER_LAYOUT as never} paint={driverLayerPaint} />,
+    [driverLayerPaint],
+  );
 
   const selfGeoJson = useMemo(
     () =>
@@ -198,7 +206,7 @@ export function NativeDriverMap({
     <MapFrame near={near} height={height}>
       <Map
         style={styles.fill}
-        mapStyle={MAP_STYLE}
+        mapStyle={RHEO_MAP_STYLE_JSON}
         logo={false}
         compass={false}
         attribution={false}
@@ -206,19 +214,20 @@ export function NativeDriverMap({
         // (requestDisallowInterceptTouchEvent) when this prop was actually set; left unset, a vertical
         // drag on the map scrolls the sheet instead of panning the map.
         dragPan
+        touchPitch={false}
         onRegionWillChange={onRegionWillChange}
         onDidFinishLoadingStyle={onStyleLoaded}
       >
         <Images images={MAP_IMAGES} />
-        <Camera ref={cameraRef} initialViewState={{ center: CARACAS, zoom: 15 }} />
+        <Camera ref={cameraRef} initialViewState={INITIAL_VIEW_STATE} />
         {ready && (
           <GeoJSONSource id="self-source" data={selfGeoJson}>
-            <Layer id="self-icon" type="symbol" layout={SELF_LAYER_LAYOUT as never} />
+            {SELF_ICON_LAYER}
           </GeoJSONSource>
         )}
         {ready && (
           <GeoJSONSource id="driver-source" data={driverGeoJson}>
-            <Layer id="driver-icon" type="symbol" layout={DRIVER_LAYER_LAYOUT as never} paint={driverLayerPaint} />
+            {driverIconLayer}
           </GeoJSONSource>
         )}
       </Map>

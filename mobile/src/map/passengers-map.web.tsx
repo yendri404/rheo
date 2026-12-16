@@ -35,6 +35,7 @@ import {
   PASSENGER_TEXT_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
+import { createRheoMapStyle } from './map-style';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
@@ -52,7 +53,6 @@ import {
 } from './road-snap';
 import { useDrivingRoute } from './use-driving-route';
 
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_MAP_HEIGHT = 420;
 const GLIDE_MS = 1_000;
 const FOCUS_ANIMATION_MS = 650;
@@ -608,7 +608,7 @@ export function PassengersMap({
     if (!container) return;
     const map = new MapLibreMap({
       container,
-      style: MAP_STYLE,
+      style: createRheoMapStyle(),
       center: [-66.9146, 10.5061],
       zoom: 15,
       pitch: 0,
