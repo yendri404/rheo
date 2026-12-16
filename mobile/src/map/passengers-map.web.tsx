@@ -35,7 +35,7 @@ import {
   PASSENGER_TEXT_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
-import { createWebMapStyle } from './candy-map-style';
+import { createWebMapStyle } from './web-map-theme';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';

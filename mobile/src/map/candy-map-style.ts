@@ -1,9 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import {
-  buildMapStyleFromPalette,
-  createRheoMapStyle,
-  type RheoMapPalette,
-} from './map-style.ts';
+import { buildMapStyleFromPalette, type RheoMapPalette } from './map-style.ts';
 
 /**
  * "Piruleta Caramelo Remix" — ultra-colorful lollipop/candy flat 2D map theme for the PWA.
@@ -90,17 +86,6 @@ export const CANDY_MAP_PALETTE = {
   haloWater: '#C7F3FF',
 } as const satisfies RheoMapPalette;
 
-export type WebMapTheme = 'default' | 'candy';
-
-const CANDY_THEME_ALIASES = new Set(['candy', 'piruleta', 'caramelo', 'candy-remix', 'piruleta-caramelo']);
-
-/** Resolves `EXPO_PUBLIC_MAP_THEME` to `'candy'` or `'default'`. Unknown/unset values use `'default'`. */
-export function resolveWebMapTheme(rawTheme: string | undefined): WebMapTheme {
-  const normalized = rawTheme?.trim().toLowerCase();
-  if (normalized && CANDY_THEME_ALIASES.has(normalized)) return 'candy';
-  return 'default';
-}
-
 /** Returns a fresh MapLibre Style v8 specification for the "Piruleta Caramelo Remix" map theme. */
 export function createCandyMapStyle(): StyleSpecification {
   return buildMapStyleFromPalette(CANDY_MAP_PALETTE, 'Rheo Piruleta Caramelo Remix');
@@ -108,11 +93,3 @@ export function createCandyMapStyle(): StyleSpecification {
 
 /** Stable pre-serialized Style JSON string for the candy map theme. */
 export const CANDY_MAP_STYLE_JSON = JSON.stringify(createCandyMapStyle());
-
-/**
- * Returns the active PWA map style based on `EXPO_PUBLIC_MAP_THEME`.
- * Defaults to `createRheoMapStyle()` when unset or set to any non-candy value.
- */
-export function createWebMapStyle(rawTheme: string | undefined = process.env.EXPO_PUBLIC_MAP_THEME): StyleSpecification {
-  return resolveWebMapTheme(rawTheme) === 'candy' ? createCandyMapStyle() : createRheoMapStyle();
-}

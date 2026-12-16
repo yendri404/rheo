@@ -335,7 +335,24 @@ function roadLineLayer(
   };
 }
 
-function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
+export type MapStyleOptions = {
+  /** Uses italic glyphs for street/place labels (great for vintage/pirate cartography). */
+  italicLabels?: boolean;
+  /** Coastline/water border stroke width (defaults to 0.8). */
+  waterOutlineWidth?: number;
+  /** Minimum zoom where water borders appear (defaults to 10). */
+  waterOutlineMinzoom?: number;
+  /** Opacity of water border strokes (defaults to 0.65). */
+  waterOutlineOpacity?: number;
+};
+
+function buildMapLayers(p: RheoMapPalette, options?: MapStyleOptions): LayerSpecification[] {
+  const labelRegular = options?.italicLabels ? FONT_ITALIC : FONT_REGULAR;
+  const labelBold = options?.italicLabels ? FONT_ITALIC : FONT_BOLD;
+  const waterOutlineWidth = options?.waterOutlineWidth ?? 0.8;
+  const waterOutlineMinzoom = options?.waterOutlineMinzoom ?? 10;
+  const waterOutlineOpacity = options?.waterOutlineOpacity ?? 0.65;
+
   return [
     // 1. Background (Rheo ice-sage land)
     {
@@ -559,12 +576,12 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       type: 'line',
       source: OPENMAPTILES_SOURCE,
       'source-layer': 'water',
-      minzoom: 10,
+      minzoom: waterOutlineMinzoom,
       filter: ['!=', ['get', 'brunnel'], 'tunnel'],
       paint: {
         'line-color': p.waterStroke,
-        'line-width': 0.8,
-        'line-opacity': 0.65,
+        'line-width': waterOutlineWidth,
+        'line-opacity': waterOutlineOpacity,
       },
     },
 
@@ -1126,7 +1143,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['all', ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 10], 5]],
       layout: {
         'text-field': LABEL_LOCAL,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [12.5, 10.5],
           [16, 12],
@@ -1151,7 +1168,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
         'symbol-placement': 'line',
         'symbol-spacing': 320,
         'text-field': LABEL_LOCAL,
-        'text-font': FONT_REGULAR,
+        'text-font': labelRegular,
         'text-size': linearStops([
           [15, 10.5],
           [18, 12.5],
@@ -1177,7 +1194,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
         'symbol-placement': 'line',
         'symbol-spacing': 360,
         'text-field': LABEL_LOCAL,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [12.5, 10.5],
           [15, 12],
@@ -1204,7 +1221,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
         'symbol-placement': 'line',
         'symbol-spacing': 420,
         'text-field': LABEL_LOCAL,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [11.5, 10.5],
           [15, 12.5],
@@ -1233,7 +1250,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       ],
       layout: {
         'text-field': LABEL_LOCAL,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': 10.5,
         'text-max-width': 9,
         'text-padding': 6,
@@ -1255,7 +1272,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['match', ['get', 'class'], ['suburb', 'quarter', 'neighbourhood'], true, false],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-transform': 'uppercase',
         'text-letter-spacing': 0.12,
         'text-size': linearStops([
@@ -1287,7 +1304,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['==', ['get', 'class'], 'village'],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [10, 10.5],
           [14, 12.5],
@@ -1310,7 +1327,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['==', ['get', 'class'], 'town'],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [7, 11],
           [13, 14],
@@ -1333,7 +1350,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['all', ['==', ['get', 'class'], 'city'], ['!=', ['get', 'capital'], 2]],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [4, 11],
           [10, 15],
@@ -1357,7 +1374,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['all', ['==', ['get', 'class'], 'city'], ['==', ['get', 'capital'], 2]],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-size': linearStops([
           [3, 12],
           [9, 16],
@@ -1381,7 +1398,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['==', ['get', 'class'], 'state'],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-transform': 'uppercase',
         'text-letter-spacing': 0.14,
         'text-size': 10.5,
@@ -1403,7 +1420,7 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
       filter: ['==', ['get', 'class'], 'country'],
       layout: {
         'text-field': LABEL_SPANISH,
-        'text-font': FONT_BOLD,
+        'text-font': labelBold,
         'text-transform': 'uppercase',
         'text-letter-spacing': 0.16,
         'text-size': linearStops([
@@ -1425,7 +1442,11 @@ function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
  * Builds a fresh MapLibre Style v8 specification object from any `RheoMapPalette`.
  * Always builds a new object so MapLibre GL JS can never mutate shared module state across mounts.
  */
-export function buildMapStyleFromPalette(palette: RheoMapPalette, name: string): StyleSpecification {
+export function buildMapStyleFromPalette(
+  palette: RheoMapPalette,
+  name: string,
+  options?: MapStyleOptions,
+): StyleSpecification {
   return {
     version: 8,
     name,
@@ -1436,7 +1457,7 @@ export function buildMapStyleFromPalette(palette: RheoMapPalette, name: string):
       },
     },
     glyphs: OPENFREEMAP_GLYPHS_URL,
-    layers: buildMapLayers(palette),
+    layers: buildMapLayers(palette, options),
   };
 }
 

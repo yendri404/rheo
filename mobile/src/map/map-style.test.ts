@@ -1,13 +1,12 @@
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { CANDY_MAP_PALETTE, CANDY_MAP_STYLE_JSON, createCandyMapStyle } from './candy-map-style.ts';
 import {
-  CANDY_MAP_PALETTE,
-  CANDY_MAP_STYLE_JSON,
-  createCandyMapStyle,
-  createWebMapStyle,
-  resolveWebMapTheme,
-} from './candy-map-style.ts';
+  createCyberpunkMapStyle,
+  CYBERPUNK_MAP_PALETTE,
+  CYBERPUNK_MAP_STYLE_JSON,
+} from './cyberpunk-map-style.ts';
 import {
   createRheoMapStyle,
   OPENFREEMAP_GLYPHS_URL,
@@ -15,7 +14,9 @@ import {
   RHEO_MAP_PALETTE,
   RHEO_MAP_STYLE_JSON,
 } from './map-style.ts';
+import { createPirateMapStyle, PIRATE_MAP_PALETTE, PIRATE_MAP_STYLE_JSON } from './pirate-map-style.ts';
 import { DRIVABLE_ROAD_LAYER_IDS, OPENMAPTILES_SOURCE_ID } from './road-snap.ts';
+import { createWebMapStyle, resolveWebMapTheme } from './web-map-theme.ts';
 
 describe('createRheoMapStyle', () => {
   it('produces a valid MapLibre Style v8 specification with zero validation errors', () => {
@@ -67,34 +68,68 @@ describe('createRheoMapStyle', () => {
   });
 });
 
-describe('createCandyMapStyle & createWebMapStyle', () => {
-  it('produces a valid MapLibre Style v8 specification with all drivable road layers', () => {
-    const style = createCandyMapStyle();
-    const errors = validateStyleMin(style as never);
-    assert.deepEqual(
-      errors.map((e) => e.message),
-      [],
-    );
-    assert.equal(style.name, 'Rheo Piruleta Caramelo Remix');
-    assert.deepEqual(JSON.parse(CANDY_MAP_STYLE_JSON), style);
-    assert.notEqual(CANDY_MAP_PALETTE.land, RHEO_MAP_PALETTE.land);
+describe('alternate PWA map themes & createWebMapStyle', () => {
+  it('validates Candy, Cyberpunk, and Pirate themes against MapLibre Style v8 and road-snap layers', () => {
+    const themes = [
+      {
+        style: createCandyMapStyle(),
+        json: CANDY_MAP_STYLE_JSON,
+        expectedName: 'Rheo Piruleta Caramelo Remix',
+        land: CANDY_MAP_PALETTE.land,
+      },
+      {
+        style: createCyberpunkMapStyle(),
+        json: CYBERPUNK_MAP_STYLE_JSON,
+        expectedName: 'Rheo Cyberpunk Neon',
+        land: CYBERPUNK_MAP_PALETTE.land,
+      },
+      {
+        style: createPirateMapStyle(),
+        json: PIRATE_MAP_STYLE_JSON,
+        expectedName: 'Rheo Mapa Pirata',
+        land: PIRATE_MAP_PALETTE.land,
+      },
+    ];
 
-    const ids = new Set(style.layers.map((layer) => layer.id));
-    for (const id of DRIVABLE_ROAD_LAYER_IDS) {
-      assert.ok(ids.has(id), `Candy style missing drivable road layer "${id}"`);
+    for (const { style, json, expectedName, land } of themes) {
+      const errors = validateStyleMin(style as never);
+      assert.deepEqual(
+        errors.map((e) => e.message),
+        [],
+        `Validation errors in ${expectedName}`,
+      );
+      assert.equal(style.name, expectedName);
+      assert.deepEqual(JSON.parse(json), style);
+      assert.notEqual(land, RHEO_MAP_PALETTE.land);
+      assert.equal(
+        style.layers.some((layer) => layer.type === 'fill-extrusion'),
+        false,
+      );
+
+      const ids = new Set(style.layers.map((layer) => layer.id));
+      for (const id of DRIVABLE_ROAD_LAYER_IDS) {
+        assert.ok(ids.has(id), `${expectedName} missing drivable road layer "${id}"`);
+      }
     }
   });
 
-  it('defaults to Rheo Flat and switches to Candy Remix only when EXPO_PUBLIC_MAP_THEME requests it', () => {
+  it('defaults to Rheo Flat and switches themes via EXPO_PUBLIC_MAP_THEME', () => {
     assert.equal(resolveWebMapTheme(undefined), 'default');
     assert.equal(resolveWebMapTheme(''), 'default');
     assert.equal(resolveWebMapTheme('default'), 'default');
     assert.equal(resolveWebMapTheme('candy'), 'candy');
     assert.equal(resolveWebMapTheme('  PIRULETA  '), 'candy');
     assert.equal(resolveWebMapTheme('caramelo'), 'candy');
+    assert.equal(resolveWebMapTheme('cyberpunk'), 'cyberpunk');
+    assert.equal(resolveWebMapTheme('neon'), 'cyberpunk');
+    assert.equal(resolveWebMapTheme('pirate'), 'pirate');
+    assert.equal(resolveWebMapTheme('pirata'), 'pirate');
+    assert.equal(resolveWebMapTheme('tesoro'), 'pirate');
 
     assert.equal(createWebMapStyle(undefined).name, 'Rheo Flat');
     assert.equal(createWebMapStyle('rheo').name, 'Rheo Flat');
     assert.equal(createWebMapStyle('candy').name, 'Rheo Piruleta Caramelo Remix');
+    assert.equal(createWebMapStyle('cyberpunk').name, 'Rheo Cyberpunk Neon');
+    assert.equal(createWebMapStyle('pirata').name, 'Rheo Mapa Pirata');
   });
 });

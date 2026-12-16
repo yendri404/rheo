@@ -15,7 +15,7 @@ import {
   PASSENGER_ICON_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
-import { createWebMapStyle } from './candy-map-style';
+import { createWebMapStyle } from './web-map-theme';
 import type { LatLng } from './proximity';
 
 export type DriverMapProps = {
