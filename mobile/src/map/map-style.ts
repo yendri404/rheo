@@ -44,72 +44,78 @@ const LABEL_SPANISH: ExpressionSpecification = [
 ];
 
 export const RHEO_MAP_PALETTE = {
-  // Ground & landuse (anchored on Main UI.svg `#EAF0F1`)
-  land: '#E5EDEE',
-  residential: '#E0EAEB',
-  industrial: '#DCE6E8',
-  campus: '#D8E7E5',
-  hospital: '#E4E8E9',
-  sand: '#E8EBE3',
+  // Ground & landuse (anchored on Main UI.svg `#EAF0F1`, deepened for crisp contrast)
+  land: '#DCE7E9',
+  residential: '#D3E1E4',
+  industrial: '#CCDADF',
+  campus: '#C8DFDC',
+  hospital: '#DDDEE2',
+  sand: '#E4DFC9',
 
-  // Nature & parks (softened sage-mint harmonized with `#2D8665`)
-  park: '#CEE4DA',
-  parkOutline: '#BCD7CC',
-  grass: '#C7E0D5',
-  wood: '#C0DCD0',
-  cemetery: '#D1E2DC',
-  wetland: '#C3DCD9',
+  // Nature & parks (richer flat sage-mint derived from `#2D8665`)
+  park: '#A9D6C3',
+  parkOutline: '#89C1AA',
+  grass: '#9ED1BC',
+  wood: '#94C9B3',
+  cemetery: '#B3D3C7',
+  wetland: '#99C9C4',
 
-  // Water (harmonized between `#A7BCBE` and `#477678`)
-  water: '#B0CFD4',
-  waterStroke: '#9BBEC4',
-  waterTunnel: '#C4D9DD',
+  // Water (rich flat slate-teal derived from `#A7BCBE` / `#477678`)
+  water: '#80B8C3',
+  waterStroke: '#609DA9',
+  waterTunnel: '#A2CBD3',
 
-  // Flat 2D buildings
-  buildingFill: '#D4E1E3',
-  buildingOutline: '#C4D5D8',
+  // Flat 2D buildings (clear architectural blocks)
+  buildingFill: '#C0D3D7',
+  buildingOutline: '#A4BBC0',
 
   // Aeroways
-  aerodrome: '#DCE6E8',
-  runway: '#C9D8DB',
+  aerodrome: '#CEDCE0',
+  runway: '#B0C4C9',
 
-  // Road hierarchy (white streets + slate-teal motorways so emerald route & amber pins pop)
-  path: '#C7D6D9',
-  pedestrianArea: '#EDF3F4',
-  serviceFill: '#F4F8F8',
-  serviceCasing: '#CFDDE0',
+  // Road hierarchy:
+  // - Local streets: crisp white
+  // - Secondary/tertiary avenues: soft warm cream (derived from `#FFC105`)
+  // - Primary/trunk avenues: calm flat Rheo amber-butter (`#FFC105` softened)
+  // - Motorways: branded slate-teal (`#A7BCBE` / `#477678`)
+  path: '#B5C8CC',
+  pedestrianArea: '#E8F0F1',
+  serviceFill: '#F2F6F7',
+  serviceCasing: '#B8CCCF',
   minorFill: '#FFFFFF',
-  minorCasing: '#C3D4D7',
-  secondaryFill: '#FFFFFF',
-  secondaryCasing: '#ADC4C8',
-  primaryFill: '#FFFFFF',
-  primaryCasing: '#92B0B5',
-  linkFill: '#F6FAFA',
-  linkCasing: '#A7BFC3',
-  motorwayFill: '#C2D7DA',
-  motorwayCasing: '#86A5AA',
-  motorwayLinkFill: '#CFE0E2',
-  motorwayLinkCasing: '#91AEB3',
-  tunnelFill: '#ECF2F3',
-  tunnelMotorwayFill: '#D1E0E2',
-  tunnelCasing: '#A9BFC3',
-  bridgeCasing: '#809DA3',
-  rail: '#9FB6BA',
-  onewayArrow: '#477678',
+  minorCasing: '#A8BFC4',
+  secondaryFill: '#FBF1CD',
+  secondaryCasing: '#C7BA8B',
+  primaryFill: '#F8DF8A',
+  primaryCasing: '#C7A648',
+  linkFill: '#FAF0C4',
+  linkCasing: '#C4B176',
+  motorwayFill: '#8DB3B9',
+  motorwayCasing: '#557D84',
+  motorwayLinkFill: '#A3C2C7',
+  motorwayLinkCasing: '#688E94',
+  tunnelFill: '#E6EEEF',
+  tunnelSecondaryFill: '#F2EBD0',
+  tunnelPrimaryFill: '#EFE0A8',
+  tunnelMotorwayFill: '#AFC9CE',
+  tunnelCasing: '#8AA6AB',
+  bridgeCasing: '#5C7E84',
+  rail: '#8CA7AC',
+  onewayArrow: '#3B6668',
 
   // Boundaries
-  boundaryCountry: '#8BA6AA',
-  boundaryState: '#B2C6C9',
+  boundaryCountry: '#6E8E93',
+  boundaryState: '#96B1B6',
 
   // Typography (anchored on `#22393A`, `#477678`, `#2D8665`)
   textPrimary: '#22393A',
-  textSecondary: '#477678',
-  textMuted: '#5C8587',
-  textPark: '#2D735A',
-  textWater: '#3C6D75',
+  textSecondary: '#3A6567',
+  textMuted: '#4C7678',
+  textPark: '#21674D',
+  textWater: '#2C5E67',
   haloLight: '#FFFFFF',
-  haloLand: '#EAF0F1',
-  haloWater: '#D2E4E7',
+  haloLand: '#E5EEF0',
+  haloWater: '#B8D8DE',
 } as const;
 
 const NOT_BRUNNEL: ExpressionSpecification = [
@@ -411,8 +417,8 @@ function buildRheoLayers(): LayerSpecification[] {
       paint: {
         'fill-color': p.wood,
         'fill-opacity': linearStops([
-          [7, 0.35],
-          [11, 0.72],
+          [7, 0.5],
+          [11, 0.85],
         ]),
       },
     },
@@ -425,7 +431,7 @@ function buildRheoLayers(): LayerSpecification[] {
       filter: ['==', ['get', 'class'], 'grass'],
       paint: {
         'fill-color': p.grass,
-        'fill-opacity': 0.75,
+        'fill-opacity': 0.85,
       },
     },
     {
@@ -436,7 +442,7 @@ function buildRheoLayers(): LayerSpecification[] {
       filter: IS_POLYGON,
       paint: {
         'fill-color': p.park,
-        'fill-opacity': 0.85,
+        'fill-opacity': 0.92,
       },
     },
     {
@@ -719,16 +725,16 @@ function buildRheoLayers(): LayerSpecification[] {
     roadLineLayer(
       'tunnel_secondary_tertiary',
       ['all', IS_TUNNEL, FILTER_SECONDARY_TERTIARY_CLASSES],
-      p.tunnelFill,
+      p.tunnelSecondaryFill,
       WIDTHS.secondaryFill,
-      { minzoom: 11, cap: 'butt', opacity: 0.82 },
+      { minzoom: 11, cap: 'butt', opacity: 0.84 },
     ),
     roadLineLayer(
       'tunnel_trunk_primary',
       ['all', IS_TUNNEL, FILTER_TRUNK_PRIMARY_CLASSES],
-      p.tunnelFill,
+      p.tunnelPrimaryFill,
       WIDTHS.primaryFill,
-      { minzoom: 9, cap: 'butt', opacity: 0.84 },
+      { minzoom: 9, cap: 'butt', opacity: 0.86 },
     ),
     roadLineLayer(
       'tunnel_motorway',
