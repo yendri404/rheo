@@ -118,6 +118,8 @@ export const RHEO_MAP_PALETTE = {
   haloWater: '#BEDCE2',
 } as const;
 
+export type RheoMapPalette = { readonly [K in keyof typeof RHEO_MAP_PALETTE]: string };
+
 const NOT_BRUNNEL: ExpressionSpecification = [
   'match',
   ['get', 'brunnel'],
@@ -333,9 +335,7 @@ function roadLineLayer(
   };
 }
 
-function buildRheoLayers(): LayerSpecification[] {
-  const p = RHEO_MAP_PALETTE;
-
+function buildMapLayers(p: RheoMapPalette): LayerSpecification[] {
   return [
     // 1. Background (Rheo ice-sage land)
     {
@@ -1422,13 +1422,13 @@ function buildRheoLayers(): LayerSpecification[] {
 }
 
 /**
- * Returns a fresh MapLibre Style v8 specification object for Rheo's custom flat branded map.
+ * Builds a fresh MapLibre Style v8 specification object from any `RheoMapPalette`.
  * Always builds a new object so MapLibre GL JS can never mutate shared module state across mounts.
  */
-export function createRheoMapStyle(): StyleSpecification {
+export function buildMapStyleFromPalette(palette: RheoMapPalette, name: string): StyleSpecification {
   return {
     version: 8,
-    name: 'Rheo Flat',
+    name,
     sources: {
       [OPENMAPTILES_SOURCE]: {
         type: 'vector',
@@ -1436,8 +1436,15 @@ export function createRheoMapStyle(): StyleSpecification {
       },
     },
     glyphs: OPENFREEMAP_GLYPHS_URL,
-    layers: buildRheoLayers(),
+    layers: buildMapLayers(palette),
   };
+}
+
+/**
+ * Returns a fresh MapLibre Style v8 specification object for Rheo's default flat branded map.
+ */
+export function createRheoMapStyle(): StyleSpecification {
+  return buildMapStyleFromPalette(RHEO_MAP_PALETTE, 'Rheo Flat');
 }
 
 /** Stable pre-serialized Style JSON string for `@maplibre/maplibre-react-native`'s `<Map mapStyle={...} />`. */

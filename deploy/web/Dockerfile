@@ -12,6 +12,8 @@ RUN npm ci --no-audit --no-fund
 COPY mobile/ .
 ARG EXPO_PUBLIC_API_URL=/api
 ENV EXPO_PUBLIC_API_URL=$EXPO_PUBLIC_API_URL
+ARG EXPO_PUBLIC_MAP_THEME=
+ENV EXPO_PUBLIC_MAP_THEME=$EXPO_PUBLIC_MAP_THEME
 RUN npx expo export --platform web --output-dir dist
 
 FROM caddy:2-alpine

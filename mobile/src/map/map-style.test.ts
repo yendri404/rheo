@@ -2,6 +2,13 @@ import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  CANDY_MAP_PALETTE,
+  CANDY_MAP_STYLE_JSON,
+  createCandyMapStyle,
+  createWebMapStyle,
+  resolveWebMapTheme,
+} from './candy-map-style.ts';
+import {
   createRheoMapStyle,
   OPENFREEMAP_GLYPHS_URL,
   OPENFREEMAP_TILEJSON_URL,
@@ -57,5 +64,37 @@ describe('createRheoMapStyle', () => {
     assert.notEqual(first.layers, second.layers);
     assert.deepEqual(JSON.parse(RHEO_MAP_STYLE_JSON), first);
     assert.equal(RHEO_MAP_PALETTE.textPrimary, '#22393A');
+  });
+});
+
+describe('createCandyMapStyle & createWebMapStyle', () => {
+  it('produces a valid MapLibre Style v8 specification with all drivable road layers', () => {
+    const style = createCandyMapStyle();
+    const errors = validateStyleMin(style as never);
+    assert.deepEqual(
+      errors.map((e) => e.message),
+      [],
+    );
+    assert.equal(style.name, 'Rheo Piruleta Caramelo Remix');
+    assert.deepEqual(JSON.parse(CANDY_MAP_STYLE_JSON), style);
+    assert.notEqual(CANDY_MAP_PALETTE.land, RHEO_MAP_PALETTE.land);
+
+    const ids = new Set(style.layers.map((layer) => layer.id));
+    for (const id of DRIVABLE_ROAD_LAYER_IDS) {
+      assert.ok(ids.has(id), `Candy style missing drivable road layer "${id}"`);
+    }
+  });
+
+  it('defaults to Rheo Flat and switches to Candy Remix only when EXPO_PUBLIC_MAP_THEME requests it', () => {
+    assert.equal(resolveWebMapTheme(undefined), 'default');
+    assert.equal(resolveWebMapTheme(''), 'default');
+    assert.equal(resolveWebMapTheme('default'), 'default');
+    assert.equal(resolveWebMapTheme('candy'), 'candy');
+    assert.equal(resolveWebMapTheme('  PIRULETA  '), 'candy');
+    assert.equal(resolveWebMapTheme('caramelo'), 'candy');
+
+    assert.equal(createWebMapStyle(undefined).name, 'Rheo Flat');
+    assert.equal(createWebMapStyle('rheo').name, 'Rheo Flat');
+    assert.equal(createWebMapStyle('candy').name, 'Rheo Piruleta Caramelo Remix');
   });
 });

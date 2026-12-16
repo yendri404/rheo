@@ -15,7 +15,7 @@ import {
   PASSENGER_ICON_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
-import { createRheoMapStyle } from './map-style';
+import { createWebMapStyle } from './candy-map-style';
 import type { LatLng } from './proximity';
 
 export type DriverMapProps = {
@@ -148,7 +148,7 @@ export function DriverMap({ position, stale, near, self, selfHeading = null, hei
     if (!container) return;
     const map = new MapLibreMap({
       container,
-      style: createRheoMapStyle(),
+      style: createWebMapStyle(),
       center: [-66.9146, 10.5061],
       zoom: ZOOM,
       pitch: 0,

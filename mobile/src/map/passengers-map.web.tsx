@@ -35,7 +35,7 @@ import {
   PASSENGER_TEXT_SIZE_EXPRESSION,
   singlePointGeoJson,
 } from './map-markers';
-import { createRheoMapStyle } from './map-style';
+import { createWebMapStyle } from './candy-map-style';
 import { buildPassengerLabels } from './passenger-label';
 import type { PassengerMarker, PassengersMapProps } from './passengers-map';
 import { distanceMeters, formatDistance, nearestPassenger, type LatLng } from './proximity';
@@ -608,7 +608,7 @@ export function PassengersMap({
     if (!container) return;
     const map = new MapLibreMap({
       container,
-      style: createRheoMapStyle(),
+      style: createWebMapStyle(),
       center: [-66.9146, 10.5061],
       zoom: 15,
       pitch: 0,

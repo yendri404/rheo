@@ -11,6 +11,8 @@ COPY . .
 ARG EXPO_PUBLIC_API_URL
 RUN test -n "$EXPO_PUBLIC_API_URL" || (echo "Set EXPO_PUBLIC_API_URL (https://... of the API)" && exit 1)
 ENV EXPO_PUBLIC_API_URL=$EXPO_PUBLIC_API_URL
+ARG EXPO_PUBLIC_MAP_THEME=
+ENV EXPO_PUBLIC_MAP_THEME=$EXPO_PUBLIC_MAP_THEME
 RUN npx expo export --platform web --output-dir dist
 
 FROM caddy:2-alpine

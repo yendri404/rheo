@@ -49,6 +49,7 @@ services:
       dockerfile: deploy/web/Dockerfile
       args:
         EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-/api}
+        EXPO_PUBLIC_MAP_THEME: ${EXPO_PUBLIC_MAP_THEME:-}
     restart: unless-stopped
     depends_on:
       - api
