@@ -1,4 +1,5 @@
 import { bearingDegrees, normalizeHeading, shortestAngleDelta } from '../location/heading.ts';
+import { projectOntoPolyline } from './driving-route.ts';
 import { distanceMeters, type LatLng } from './proximity.ts';
 
 export const OPENMAPTILES_SOURCE_ID = 'openmaptiles';
@@ -255,37 +256,6 @@ export function createRoadCandidateCache(maxEntries = 200, maxRadiusMeters = 1_5
   };
 }
 
-function projectOntoPolyline(
-  coords: ReadonlyArray<[number, number]>,
-  point: LatLng,
-): { seg: number; proj: [number, number]; dist: number } {
-  let bestSeg = 0;
-  let bestProj: [number, number] = coords[0]!;
-  let bestDist = Number.POSITIVE_INFINITY;
-
-  for (let i = 0; i < coords.length - 1; i += 1) {
-    const [aLng, aLat] = coords[i]!;
-    const [bLng, bLat] = coords[i + 1]!;
-    const cosLat = Math.cos((((aLat + bLat) / 2) * Math.PI) / 180);
-    const abX = (bLng - aLng) * cosLat;
-    const abY = bLat - aLat;
-    const apX = (point.lng - aLng) * cosLat;
-    const apY = point.lat - aLat;
-    const lenSq = abX * abX + abY * abY;
-    const t = lenSq > 0 ? Math.max(0, Math.min(1, (apX * abX + apY * abY) / lenSq)) : 0;
-    const projLng = aLng + (bLng - aLng) * t;
-    const projLat = aLat + (bLat - aLat) * t;
-    const dist = distanceMeters(point, { lat: projLat, lng: projLng });
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestSeg = i;
-      bestProj = [projLng, projLat];
-    }
-  }
-
-  return { seg: bestSeg, proj: bestProj, dist: bestDist };
-}
-
 function segmentBearing(coords: ReadonlyArray<[number, number]>, seg: number): number | null {
   const a = coords[seg]!;
   const b = coords[seg + 1]!;
@@ -374,7 +344,7 @@ export function snapToNearestRoad(
       continue;
     }
 
-    const { seg, proj, dist } = projectOntoPolyline(candidate.coordinates, point);
+    const { seg, proj, dist } = projectOntoPolyline(candidate.coordinates, point, false);
     if (dist > maxDist) continue;
 
     const segBear = segmentBearing(candidate.coordinates, seg);

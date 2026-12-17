@@ -34,7 +34,7 @@ export const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{font
  * Vietnamese, punctuation, arrows, currency). Any character outside these ranges automatically
  * falls back to OpenFreeMap's `glyphs` PBFs.
  */
-export const COMFORTAA_UNICODE_RANGES = [
+const COMFORTAA_UNICODE_RANGES = [
   'U+0000-02BA',
   'U+02BB-02FF',
   'U+0300-03FF',

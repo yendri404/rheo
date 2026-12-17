@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../shared/app-error.ts';
 import { renderTripReportPdf } from '../trips/report-pdf.ts';
@@ -138,7 +138,7 @@ export function registerAdminRoutes(
     return { users: await adminService.list() };
   });
 
-  app.post('/admin/users', async (request, reply: FastifyReply) => {
+  app.post('/admin/users', async (request, reply) => {
     await requireAdmin(request);
     return reply.status(201).send({ user: await adminService.create(createBody.parse(request.body)) });
   });

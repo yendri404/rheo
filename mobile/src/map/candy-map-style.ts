@@ -90,6 +90,3 @@ export const CANDY_MAP_PALETTE = {
 export function createCandyMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'>): StyleSpecification {
   return buildMapStyleFromPalette(CANDY_MAP_PALETTE, 'Rheo Piruleta Caramelo Remix', options);
 }
-
-/** Stable pre-serialized Style JSON string for the candy map theme. */
-export const CANDY_MAP_STYLE_JSON = JSON.stringify(createCandyMapStyle());

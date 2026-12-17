@@ -2,9 +2,9 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 import { colors } from './theme';
 
 /** Artwork viewBox from `mobile/assets/eureka-rheo-logo-white.svg`. */
-export const LOGO_VIEWBOX = { width: 364, height: 266 } as const;
+const LOGO_VIEWBOX = { width: 364, height: 266 } as const;
 
-export function logoHeightForWidth(width: number): number {
+function logoHeightForWidth(width: number): number {
   return (width * LOGO_VIEWBOX.height) / LOGO_VIEWBOX.width;
 }
 

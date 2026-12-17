@@ -213,27 +213,19 @@
   }
 
   function render() {
-    renderCompanyFilter();
+    renderCompanyFilterSelect('company-filter', 'companyFilter');
     renderUsers();
     renderCompanies();
-    renderTripsCompanyFilter();
+    renderCompanyFilterSelect('trips-company-filter', 'tripsCompanyFilter');
     renderTrips();
   }
 
-  function renderCompanyFilter() {
-    const select = $('company-filter');
-    if (!state.companies.some((company) => company.id === state.companyFilter)) state.companyFilter = '';
+  function renderCompanyFilterSelect(selectId, stateKey) {
+    const select = $(selectId);
+    if (!state.companies.some((company) => company.id === state[stateKey])) state[stateKey] = '';
     select.replaceChildren(new Option('Todas las empresas', ''));
     for (const company of state.companies) select.add(new Option(company.name, company.id));
-    select.value = state.companyFilter;
-  }
-
-  function renderTripsCompanyFilter() {
-    const select = $('trips-company-filter');
-    if (!state.companies.some((company) => company.id === state.tripsCompanyFilter)) state.tripsCompanyFilter = '';
-    select.replaceChildren(new Option('Todas las empresas', ''));
-    for (const company of state.companies) select.add(new Option(company.name, company.id));
-    select.value = state.tripsCompanyFilter;
+    select.value = state[stateKey];
   }
 
   async function loadTrips() {

@@ -16,7 +16,7 @@ export type LinearGlide = {
   durationMs: number;
 };
 
-export type CameraTransitionState = {
+type CameraTransitionState = {
   start: CameraPose;
   startedAt: number;
   durationMs: number;
@@ -82,7 +82,7 @@ export function zoomCompensatedCenterFactor(startZoom: number, endZoom: number, 
 }
 
 /** Interpolates between two coordinates in Web Mercator space. */
-export function interpolateMercatorCenter(from: LatLng, to: LatLng, factor: number): LatLng {
+function interpolateMercatorCenter(from: LatLng, to: LatLng, factor: number): LatLng {
   if (factor <= 0) return { lng: from.lng, lat: from.lat };
   if (factor >= 1) return { lng: to.lng, lat: to.lat };
   const lng = from.lng + (to.lng - from.lng) * factor;

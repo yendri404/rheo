@@ -17,13 +17,6 @@ export function shortestAngleDelta(from: number, to: number): number {
   return diff === -180 ? 180 : diff;
 }
 
-/** Circular low-pass filter so compass noise doesn't make the map icon jitter. */
-export function smoothHeading(current: number | null, next: number, alpha = 0.25): number {
-  const normalized = normalizeHeading(next);
-  if (current === null) return normalized;
-  return normalizeHeading(current + shortestAngleDelta(current, normalized) * alpha);
-}
-
 /**
  * Frame-rate-independent fluid compass damping with an angular slew-rate cap (`maxDegPerSec`).
  * Behaves identically whether the sensor fires at 10 Hz or 120 Hz, and prevents sudden

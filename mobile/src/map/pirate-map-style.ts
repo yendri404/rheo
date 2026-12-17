@@ -91,6 +91,3 @@ export function createPirateMapStyle(options?: Pick<MapStyleOptions, 'fontFaces'
     waterOutlineOpacity: 0.85,
   });
 }
-
-/** Stable pre-serialized Style JSON string for the Pirate map theme. */
-export const PIRATE_MAP_STYLE_JSON = JSON.stringify(createPirateMapStyle());

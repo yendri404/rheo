@@ -14,22 +14,43 @@ const WS_RECONNECT = 1012;
  */
 export class WsHub implements TripEvents {
   readonly #clients = new Set<Client>();
+  readonly #clientsByCompany = new Map<string, Set<Client>>();
   #heartbeat: NodeJS.Timeout | undefined;
+
+  #track(client: Client): void {
+    this.#clients.add(client);
+    let bucket = this.#clientsByCompany.get(client.companyId);
+    if (!bucket) {
+      bucket = new Set();
+      this.#clientsByCompany.set(client.companyId, bucket);
+    }
+    bucket.add(client);
+  }
+
+  #untrack(client: Client): void {
+    this.#clients.delete(client);
+    const bucket = this.#clientsByCompany.get(client.companyId);
+    if (!bucket) return;
+    bucket.delete(client);
+    if (bucket.size === 0) this.#clientsByCompany.delete(client.companyId);
+  }
 
   /** The caller has already checked that the user belongs to the company of `state`. */
   add(socket: WebSocket, user: User, state: TripState): void {
     const client: Client = { socket, user, companyId: state.companyId, alive: true };
-    this.#clients.add(client);
+    this.#track(client);
     socket.on('pong', () => {
       client.alive = true;
     });
-    socket.on('close', () => this.#clients.delete(client));
+    socket.on('close', () => this.#untrack(client));
     send(client, state);
   }
 
   publish(state: TripState): void {
-    for (const client of this.#clients) {
-      if (client.companyId === state.companyId) send(client, state);
+    const companyClients = this.#clientsByCompany.get(state.companyId);
+    if (!companyClients) return;
+    for (const client of companyClients) {
+      send(client, state);
     }
   }
 
@@ -40,13 +61,9 @@ export class WsHub implements TripEvents {
   disconnectUser(userId: string): void {
     for (const client of this.#clients) {
       if (client.user.id !== userId) continue;
-      this.#clients.delete(client);
+      this.#untrack(client);
       client.socket.close(WS_RECONNECT, 'Account changed');
     }
-  }
-
-  get size(): number {
-    return this.#clients.size;
   }
 
   /** Drops connections that stopped answering pings (phones that lost signal). */
@@ -55,7 +72,7 @@ export class WsHub implements TripEvents {
       for (const client of this.#clients) {
         if (!client.alive) {
           client.socket.terminate();
-          this.#clients.delete(client);
+          this.#untrack(client);
           continue;
         }
         client.alive = false;
@@ -69,6 +86,7 @@ export class WsHub implements TripEvents {
     clearInterval(this.#heartbeat);
     for (const client of this.#clients) client.socket.close(1001, 'Server shutting down');
     this.#clients.clear();
+    this.#clientsByCompany.clear();
   }
 }
 

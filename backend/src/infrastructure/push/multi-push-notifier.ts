@@ -1,8 +1,8 @@
 import { sendNotification, setVapidDetails, type PushSubscription } from 'web-push';
 import type { TripNotifier } from '../../trips/ports.ts';
-import { ExpoPushNotifier } from '../expo/expo-push-notifier.ts';
+import { ExpoPushNotifier, tripStartedPayload } from '../expo/expo-push-notifier.ts';
 
-export const WEB_PUSH_PREFIX = 'webpush:';
+const WEB_PUSH_PREFIX = 'webpush:';
 
 export type NotificationPayload = {
   title: string;
@@ -39,11 +39,7 @@ export class MultiPushNotifier implements TripNotifier {
   }
 
   async tripStarted(routeName: string, pushTokens: string[]): Promise<void> {
-    await this.send(pushTokens, {
-      title: `Ruta ${routeName} iniciada`,
-      body: 'El chofer comenzó la ruta. Abre la app si vas a usar el transporte.',
-      data: { type: 'trip.started', route: routeName },
-    });
+    await this.send(pushTokens, tripStartedPayload(routeName));
   }
 
   async send(pushTokens: string[], payload: NotificationPayload): Promise<void> {

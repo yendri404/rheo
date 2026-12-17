@@ -1,12 +1,8 @@
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CANDY_MAP_PALETTE, CANDY_MAP_STYLE_JSON, createCandyMapStyle } from './candy-map-style.ts';
-import {
-  createCyberpunkMapStyle,
-  CYBERPUNK_MAP_PALETTE,
-  CYBERPUNK_MAP_STYLE_JSON,
-} from './cyberpunk-map-style.ts';
+import { CANDY_MAP_PALETTE, createCandyMapStyle } from './candy-map-style.ts';
+import { createCyberpunkMapStyle, CYBERPUNK_MAP_PALETTE } from './cyberpunk-map-style.ts';
 import {
   createRheoMapStyle,
   OPENFREEMAP_GLYPHS_URL,
@@ -14,7 +10,7 @@ import {
   RHEO_MAP_PALETTE,
   RHEO_MAP_STYLE_JSON,
 } from './map-style.ts';
-import { createPirateMapStyle, PIRATE_MAP_PALETTE, PIRATE_MAP_STYLE_JSON } from './pirate-map-style.ts';
+import { createPirateMapStyle, PIRATE_MAP_PALETTE } from './pirate-map-style.ts';
 import { DRIVABLE_ROAD_LAYER_IDS, OPENMAPTILES_SOURCE_ID } from './road-snap.ts';
 import { createWebMapStyle, resolveWebMapTheme } from './web-map-theme.ts';
 
@@ -73,25 +69,22 @@ describe('alternate PWA map themes & createWebMapStyle', () => {
     const themes = [
       {
         style: createCandyMapStyle(),
-        json: CANDY_MAP_STYLE_JSON,
         expectedName: 'Rheo Piruleta Caramelo Remix',
         land: CANDY_MAP_PALETTE.land,
       },
       {
         style: createCyberpunkMapStyle(),
-        json: CYBERPUNK_MAP_STYLE_JSON,
         expectedName: 'Rheo Cyberpunk Neon',
         land: CYBERPUNK_MAP_PALETTE.land,
       },
       {
         style: createPirateMapStyle(),
-        json: PIRATE_MAP_STYLE_JSON,
         expectedName: 'Rheo Mapa Pirata',
         land: PIRATE_MAP_PALETTE.land,
       },
     ];
 
-    for (const { style, json, expectedName, land } of themes) {
+    for (const { style, expectedName, land } of themes) {
       const errors = validateStyleMin(style as never);
       assert.deepEqual(
         errors.map((e) => e.message),
@@ -99,7 +92,6 @@ describe('alternate PWA map themes & createWebMapStyle', () => {
         `Validation errors in ${expectedName}`,
       );
       assert.equal(style.name, expectedName);
-      assert.deepEqual(JSON.parse(json), style);
       assert.notEqual(land, RHEO_MAP_PALETTE.land);
       assert.equal(
         style.layers.some((layer) => layer.type === 'fill-extrusion'),

@@ -22,7 +22,7 @@ const PERIODIC_MOVE_METERS = 100;
 const PERIODIC_MIN_INTERVAL_MS = 20_000;
 
 /** Minimum distance from a point to any vertex of a `[lng, lat]` polyline. */
-export function distanceToPolylineMeters(point: LatLng, coordinates: ReadonlyArray<[number, number]>): number {
+function distanceToPolylineMeters(point: LatLng, coordinates: ReadonlyArray<[number, number]>): number {
   let best = Number.POSITIVE_INFINITY;
   for (const [lng, lat] of coordinates) {
     const d = distanceMeters(point, { lat, lng });
@@ -80,15 +80,16 @@ function polylineLengthMeters(coords: ReadonlyArray<[number, number]>): number {
 }
 
 /** Max distance from the route polyline for the driver pointer to inherit the road's direction. */
-export const ROUTE_HEADING_MAX_OFFSET_METERS = 40;
+const ROUTE_HEADING_MAX_OFFSET_METERS = 40;
 /** Max distance from the route polyline to snap the driver icon onto the road (absorbs urban GPS drift). */
-export const ROUTE_SNAP_MAX_OFFSET_METERS = 30;
+const ROUTE_SNAP_MAX_OFFSET_METERS = 30;
 /** Lookahead along the polyline so tiny micro-segments at intersections don't jitter the bearing. */
 const ROUTE_HEADING_LOOKAHEAD_METERS = 15;
 
-function projectOntoPolyline(
+export function projectOntoPolyline(
   coords: ReadonlyArray<[number, number]>,
   point: LatLng,
+  preferLaterOnTie = true,
 ): { seg: number; proj: [number, number]; dist: number } {
   let bestSeg = 0;
   let bestProj: [number, number] = coords[0]!;
@@ -107,8 +108,7 @@ function projectOntoPolyline(
     const projLng = aLng + (bLng - aLng) * t;
     const projLat = aLat + (bLat - aLat) * t;
     const dist = distanceMeters(point, { lat: projLat, lng: projLng });
-    // Prefer the further-along segment on ties (e.g. when sitting right on a shared vertex).
-    if (dist <= bestDist) {
+    if (preferLaterOnTie ? dist <= bestDist : dist < bestDist) {
       bestDist = dist;
       bestSeg = i;
       bestProj = [projLng, projLat];

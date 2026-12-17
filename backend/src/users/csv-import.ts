@@ -4,7 +4,7 @@ import { AppError } from '../shared/app-error.ts';
 import { hashPassword } from './password.ts';
 import { normalizeEmail, type User, type UserRepository } from './user.ts';
 
-export const CSV_HEADERS = ['email', 'password', 'name', 'address', 'company'] as const;
+const CSV_HEADERS = ['email', 'password', 'name', 'address', 'company'] as const;
 
 export const CSV_TEMPLATE = [
   CSV_HEADERS.join(','),

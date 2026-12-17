@@ -143,8 +143,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     return { token: app.jwt.sign({ sub: user.id }), user };
   });
 
-  // No self sign-up: the app is private, users are created by an administrator
-  // (for now with scripts/create-user.ts; later from a web panel).
+  // No self sign-up: the app is private, users are created by an administrator.
   app.get('/me', async (request) => currentUser(request));
 
   app.get('/push/vapid-public-key', async () => ({ publicKey: deps.vapidPublicKey ?? null }));

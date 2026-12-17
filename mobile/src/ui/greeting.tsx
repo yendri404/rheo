@@ -1,7 +1,7 @@
 import { StyleSheet, Text } from 'react-native';
 import { colors, fonts } from './theme';
 
-export function greetingFor(date = new Date()): string {
+function greetingFor(date = new Date()): string {
   const hour = date.getHours();
   if (hour < 12) return 'Buenos días';
   if (hour < 19) return 'Buenas tardes';

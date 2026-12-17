@@ -76,6 +76,7 @@ export class AdminService {
     }
     if (password !== undefined) patch.passwordHash = await hashPassword(password);
     if (!(await this.#users.update(id, patch))) throw notFound();
+    this.#tripService.invalidateActiveTrips();
     if (membershipChanges) this.#onUserChanged(id);
     return this.#summary(id);
   }

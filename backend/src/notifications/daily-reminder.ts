@@ -1,7 +1,8 @@
 import type { NotificationPayload } from '../infrastructure/push/multi-push-notifier.ts';
+import { localClock } from '../trips/schedule.ts';
 import type { UserRepository } from '../users/user.ts';
 
-export const DEFAULT_REMINDER: NotificationPayload = {
+const DEFAULT_REMINDER: NotificationPayload = {
   title: 'Recordatorio de transporte',
   body: '¡Buenos días! Abre la app de Rheo si vas a usar el transporte hoy.',
   data: { type: 'daily.reminder' },
@@ -18,19 +19,7 @@ export function shouldFireDailyReminder(
   timeZone: string,
   lastFiredDateKey: string | null,
 ): string | null {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(now);
-
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
-  const dateKey = `${get('year')}-${get('month')}-${get('day')}`;
-  const timeKey = `${get('hour')}:${get('minute')}`;
+  const { dateKey, timeKey } = localClock(now, timeZone);
   if (timeKey !== targetTime || dateKey === lastFiredDateKey) return null;
   return dateKey;
 }

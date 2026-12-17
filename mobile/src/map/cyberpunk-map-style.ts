@@ -89,6 +89,3 @@ export function createCyberpunkMapStyle(options?: Pick<MapStyleOptions, 'fontFac
     waterOutlineOpacity: 0.9,
   });
 }
-
-/** Stable pre-serialized Style JSON string for the Cyberpunk theme. */
-export const CYBERPUNK_MAP_STYLE_JSON = JSON.stringify(createCyberpunkMapStyle());

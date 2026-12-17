@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, radius } from './theme';
 
-export type ConfirmOptions = {
+type ConfirmOptions = {
   title: string;
   message?: string;
   /** Extra facts the user should verify before confirming (e.g. route, passenger count). */
@@ -14,7 +14,7 @@ export type ConfirmOptions = {
 type DialogProps = ConfirmOptions & { visible: boolean; onConfirm: () => void; onCancel: () => void };
 
 /** Cross-platform modal (Alert.alert does nothing on web). */
-export function ConfirmDialog({ visible, title, message, details, confirmLabel, cancelLabel = 'Cancelar', onConfirm, onCancel }: DialogProps) {
+function ConfirmDialog({ visible, title, message, details, confirmLabel, cancelLabel = 'Cancelar', onConfirm, onCancel }: DialogProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel} accessibilityLabel="Cerrar">

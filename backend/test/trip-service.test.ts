@@ -375,4 +375,63 @@ describe('TripService', () => {
     expect(startedSur.activeTrip?.passengers).toEqual([]);
     expect(startedSur.signupsByRoute[norte!.id]?.map((p) => p.userId)).toEqual([beto.id]);
   });
+
+  it('caches activeTrips in memory, deduplicates concurrent reads, invalidates on mutations, and refreshes after TTL', async () => {
+    const { trips, users, companies, eureka, driver, ana } = await world();
+    let listActiveCalls = 0;
+    const origListActive = trips.listActive.bind(trips);
+    trips.listActive = async () => {
+      listActiveCalls += 1;
+      return origListActive();
+    };
+
+    let nowMs = Date.parse('2026-12-02T10:00:00Z');
+    const service = new TripService({
+      trips,
+      users,
+      companies,
+      events: new RecordingEvents(),
+      notifier: new RecordingNotifier(),
+      now: () => new Date(nowMs),
+      activeTripsCacheTtlMs: 5_000,
+    });
+
+    // Concurrent cold reads share a single repository call.
+    const [a, b, c] = await Promise.all([service.activeTrips(), service.activeTrips(), service.activeTrips()]);
+    expect(a).toEqual([]);
+    expect(b).toEqual([]);
+    expect(c).toEqual([]);
+    expect(listActiveCalls).toBe(1);
+
+    // Subsequent reads within TTL hit memory without touching the repository.
+    nowMs += 2_000;
+    expect(await service.activeTrips()).toEqual([]);
+    expect(listActiveCalls).toBe(1);
+
+    // Mutations invalidate immediately.
+    await service.start(driver, eureka.id);
+    const afterStart = await service.activeTrips();
+    expect(afterStart).toHaveLength(1);
+    expect(afterStart[0]?.passengers).toEqual([]);
+    expect(listActiveCalls).toBe(2);
+
+    await service.join(ana, eureka.id);
+    const afterJoin = await service.activeTrips();
+    expect(afterJoin[0]?.passengers.map((p) => p.userId)).toEqual([ana.id]);
+    expect(listActiveCalls).toBe(3);
+
+    await service.confirmStop(driver, eureka.id, ana.id);
+    const afterConfirm = await service.activeTrips();
+    expect(afterConfirm[0]?.passengers[0]?.confirmedAt).not.toBeNull();
+    expect(listActiveCalls).toBe(4);
+
+    // Expiring the TTL forces a fresh read.
+    nowMs += 5_000;
+    await service.activeTrips();
+    expect(listActiveCalls).toBe(5);
+
+    await service.finish(driver, eureka.id);
+    expect(await service.activeTrips()).toEqual([]);
+    expect(listActiveCalls).toBe(6);
+  });
 });

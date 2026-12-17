@@ -6,7 +6,7 @@ import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { Company, DriverPassenger, DriverState, DriverTrip, RouteOption } from '../api/types';
 import { useSelectedCompany } from '../companies/use-selected-company';
-import { useLocalDriverPosition, type LocalDriverPosition } from '../location/driver-position-store';
+import { useLocalDriverPosition } from '../location/driver-position-store';
 import { createGpsFixFilter } from '../location/gps-filter';
 import { useDeviceHeading } from '../location/use-device-heading';
 import { useDriverTracking } from '../location/use-driver-tracking';

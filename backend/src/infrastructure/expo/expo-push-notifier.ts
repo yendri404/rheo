@@ -5,6 +5,14 @@ const MAX_MESSAGES_PER_REQUEST = 100;
 
 type Fetch = typeof fetch;
 
+export function tripStartedPayload(routeName: string) {
+  return {
+    title: `Ruta ${routeName} iniciada`,
+    body: 'El chofer comenzó la ruta. Abre la app si vas a usar el transporte.',
+    data: { type: 'trip.started', route: routeName },
+  };
+}
+
 /** Sends through Expo's free push service, which relays to FCM (Android) and APNs (iOS). */
 export class ExpoPushNotifier implements TripNotifier {
   readonly #fetch: Fetch;
@@ -16,11 +24,7 @@ export class ExpoPushNotifier implements TripNotifier {
   }
 
   async tripStarted(routeName: string, pushTokens: string[]): Promise<void> {
-    await this.send(pushTokens, {
-      title: `Ruta ${routeName} iniciada`,
-      body: 'El chofer comenzó la ruta. Abre la app si vas a usar el transporte.',
-      data: { type: 'trip.started', route: routeName },
-    });
+    await this.send(pushTokens, tripStartedPayload(routeName));
   }
 
   async send(pushTokens: string[], payload: { title: string; body: string; data?: Record<string, unknown> }): Promise<void> {

@@ -8,7 +8,6 @@ import {
   normalizeHeading,
   shortestAngleDelta,
   shouldEmitHeading,
-  smoothHeading,
 } from './heading.ts';
 
 describe('normalizeHeading', () => {
@@ -28,12 +27,7 @@ describe('shortestAngleDelta', () => {
   });
 });
 
-describe('smoothHeading & dampHeading', () => {
-  it('returns the first reading immediately and interpolates across north without wrapping backwards', () => {
-    assert.equal(smoothHeading(null, 45), 45);
-    assert.equal(smoothHeading(355, 5, 0.5), 0);
-  });
-
+describe('dampHeading', () => {
   it('damps smoothly across north and caps slew rate against magnetic spikes', () => {
     assert.equal(dampHeading(null, 90, 16), 90);
     const step = dampHeading(350, 10, 280, 280, 360);
