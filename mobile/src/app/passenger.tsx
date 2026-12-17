@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import Animated from 'react-native-reanimated';
 import { errorMessage } from '../api/client';
 import type { PassengerState } from '../api/types';
+import { gpsJoinBlockMessage, isGpsReadyForJoin, requiresGpsToJoin } from '../location/gps-readiness';
 import { useDeviceHeading } from '../location/use-device-heading';
 import { DriverMap } from '../map/driver-map';
 import { useDriverProximity } from '../map/use-driver-proximity';
@@ -68,8 +69,12 @@ function PassengerScreen() {
   // The map and both location feeds only matter while waiting to be picked up. Once on board the
   // driver socket and GPS are closed to save mobile data and battery. The passenger's position stays on the device.
   // Dropoff routes have no map or GPS at all, only pickup routes do.
+  // Before joining a pickup route, we also verify GPS is active and delivering a valid fix.
+  const joinRoute = trip?.route ?? open?.route ?? null;
+  const needsGpsToJoin = canJoin && !joined && requiresGpsToJoin(joinRoute?.kind);
   const waitingForPickup = joined && !pickedUp && trip !== null && trip.route.kind === 'pickup';
-  const ownLocation = useOwnLocation(waitingForPickup);
+  const ownLocation = useOwnLocation(waitingForPickup || needsGpsToJoin);
+  const gpsReady = !needsGpsToJoin || isGpsReadyForJoin(ownLocation);
   const ownHeading = useDeviceHeading(waitingForPickup);
   const driverLocation = useDriverLocation(session.token, waitingForPickup, ownLocation.position, ownHeading);
   const proximity = useDriverProximity(
@@ -128,13 +133,14 @@ function PassengerScreen() {
                   ? (trip?.route.kind === 'pickup' ? '¡Ya a bordo!' : '¡En parada!')
                   : joined ? 'Confirmado' : 'Usaré el transporte'}
               onPress={() => {
+                if (!gpsReady) return;
                 // Browsers only allow asking for notification permission from a tap like this one.
                 prepareLocalNotifications()
                   .then(() => syncWebPush())
                   .catch(() => {});
                 run('join', api.joinTrip);
               }}
-              disabled={!canJoin || joined}
+              disabled={!canJoin || joined || !gpsReady}
               loading={busy === 'join'}
             />
             {joined && !pickedUp && (
@@ -240,10 +246,27 @@ function PassengerScreen() {
           <View style={styles.banner}>
             <RouteBanner
               label={route?.name ?? '—'}
-              highlighted={canJoin && !joined}
+              highlighted={canJoin && !joined && gpsReady}
               size="large"
             />
           </View>
+          {needsGpsToJoin && !gpsReady && (
+            <View
+              style={styles.locationBanner}
+              accessibilityRole={ownLocation.denied || ownLocation.issue !== null ? 'alert' : undefined}
+            >
+              <Text style={styles.locationBannerText}>{gpsJoinBlockMessage(ownLocation)}</Text>
+              {(ownLocation.denied || ownLocation.issue === 'signal-lost') && (
+                <Pressable
+                  onPress={ownLocation.retry}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.retryBtn, pressed && styles.retryBtnPressed]}
+                >
+                  <Text style={styles.retryBtnLabel}>Reintentar GPS</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
           {notificationPrompt.canAsk && !joined && (
             <Pressable
               onPress={notificationPrompt.ask}

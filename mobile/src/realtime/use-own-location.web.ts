@@ -162,6 +162,9 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
           );
           if (error.code === error.PERMISSION_DENIED || error.code === 1) {
             clearWatch();
+            hasPosition = false;
+            setPosition(null);
+            setAccuracy(null);
             const nextIssue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
             setIssue(nextIssue);
             setHint(recoveryHintForIssue(nextIssue, 'passenger', env));
@@ -217,6 +220,9 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
               : prev,
           );
           if (error.code === error.PERMISSION_DENIED || error.code === 1) {
+            hasPosition = false;
+            setPosition(null);
+            setAccuracy(null);
             const nextIssue: LocationIssue = env.inAppBrowser ? 'in-app-browser' : 'denied';
             setIssue(nextIssue);
             setHint(recoveryHintForIssue(nextIssue, 'passenger', env));

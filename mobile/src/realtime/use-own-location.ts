@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useState } from 'react';
+import { isValidCoordinate } from '../location/position-report';
 import type { LocationIssue } from '../location/web-geolocation';
 import type { LatLng } from '../map/proximity';
 
@@ -20,11 +21,13 @@ export type OwnLocation = {
 export function useOwnLocation(enabled: boolean): OwnLocation {
   const [position, setPosition] = useState<LatLng | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
-  const [denied, setDenied] = useState(false);
+  const [issue, setIssue] = useState<LocationIssue>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const retry = useCallback(() => {
-    setDenied(false);
+    setIssue(null);
+    setHint(null);
     setAttempt((n) => n + 1);
   }, []);
 
@@ -32,29 +35,51 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
     if (!enabled) {
       setPosition(null);
       setAccuracy(null);
-      setDenied(false);
+      setIssue(null);
+      setHint(null);
       return;
     }
     let subscription: Location.LocationSubscription | null = null;
     let cancelled = false;
     (async () => {
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (cancelled) return;
+      if (!servicesEnabled) {
+        setPosition(null);
+        setAccuracy(null);
+        setIssue('signal-lost');
+        setHint('Activa el GPS (ubicación) en los ajustes de tu teléfono para poder unirte a la ruta.');
+        return;
+      }
       const { granted } = await Location.requestForegroundPermissionsAsync();
       if (cancelled) return;
       if (!granted) {
-        setDenied(true);
+        setPosition(null);
+        setAccuracy(null);
+        setIssue('denied');
+        setHint(null);
         return;
       }
-      setDenied(false);
+      setIssue(null);
+      setHint(null);
       subscription = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.High, distanceInterval: 5, timeInterval: 5_000 },
         ({ coords }) => {
+          if (!isValidCoordinate(coords.latitude, coords.longitude)) return;
           setPosition({ lat: coords.latitude, lng: coords.longitude });
           setAccuracy(typeof coords.accuracy === 'number' && Number.isFinite(coords.accuracy) ? coords.accuracy : null);
+          setIssue(null);
+          setHint(null);
         },
       );
       if (cancelled) subscription.remove();
     })().catch(() => {
-      if (!cancelled) setDenied(true);
+      if (!cancelled) {
+        setPosition(null);
+        setAccuracy(null);
+        setIssue('signal-lost');
+        setHint('No se pudo activar el GPS. Verifica que la ubicación esté encendida e inténtalo de nuevo.');
+      }
     });
     return () => {
       cancelled = true;
@@ -65,9 +90,9 @@ export function useOwnLocation(enabled: boolean): OwnLocation {
   return {
     position,
     accuracy,
-    denied,
-    issue: denied ? 'denied' : null,
-    hint: null,
+    denied: issue === 'denied',
+    issue,
+    hint,
     retry,
   };
 }
