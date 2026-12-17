@@ -2,7 +2,8 @@ import { InMemoryCompanyRepository } from '../src/infrastructure/memory/in-memor
 import { InMemoryTripRepository } from '../src/infrastructure/memory/in-memory-trip-repository.ts';
 import { InMemoryUserRepository } from '../src/infrastructure/memory/in-memory-user-repository.ts';
 import type { RouteInput } from '../src/companies/company.ts';
-import { buildApp } from '../src/http/app.ts';
+import type { LoginThrottle } from '../src/admin/login-throttle.ts';
+import { buildApp, type AppDependencies } from '../src/http/app.ts';
 import { WsHub } from '../src/infrastructure/realtime/ws-hub.ts';
 import type { DrivingRouteService } from '../src/routing/driving-route-service.ts';
 import { AuthService } from '../src/users/auth-service.ts';
@@ -77,7 +78,16 @@ export async function setup() {
 }
 
 /** The same world behind the real HTTP app. Everyone logs in with the password "secret123". */
-export async function appWorld(options: { adminPassword?: string; routesService?: DrivingRouteService } = {}) {
+export async function appWorld(
+  options: {
+    adminPassword?: string;
+    routesService?: DrivingRouteService;
+    loginThrottle?: LoginThrottle;
+    checkDatabase?: () => Promise<void>;
+    healthCheckTimeoutMs?: number;
+    logger?: AppDependencies['logger'];
+  } = {},
+) {
   const base = await world(await hashPassword('secret123'));
   const { users, companies, trips } = base;
   const hub = new WsHub();
@@ -91,6 +101,10 @@ export async function appWorld(options: { adminPassword?: string; routesService?
     jwtSecret: 'test-secret',
     adminPassword: options.adminPassword,
     routesService: options.routesService,
+    loginThrottle: options.loginThrottle,
+    checkDatabase: options.checkDatabase,
+    healthCheckTimeoutMs: options.healthCheckTimeoutMs,
+    logger: options.logger,
   });
   await app.ready();
   return { ...base, app, hub, tripService };

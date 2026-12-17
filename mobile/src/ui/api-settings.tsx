@@ -43,7 +43,9 @@ export function ApiSettings() {
       setProbe(
         response.ok && body?.ok === true
           ? { ok: true, text: `Conectado a ${url} (${Date.now() - started} ms).` }
-          : { ok: false, text: `${url} respondió (HTTP ${response.status}), pero no es la API de Rheo.` },
+          : body?.api === 'ok' && body?.db === 'error'
+            ? { ok: false, text: `La API de Rheo respondió, pero la base de datos no está disponible (HTTP ${response.status}).` }
+            : { ok: false, text: `${url} respondió (HTTP ${response.status}), pero no es la API de Rheo.` },
       );
     } catch {
       setProbe({

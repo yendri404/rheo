@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { LoginThrottle } from '../src/admin/login-throttle.ts';
+import { loadConfig } from '../src/config.ts';
 import type { buildApp } from '../src/http/app.ts';
 import { appWorld } from './support.ts';
 
@@ -207,7 +209,7 @@ describe('HTTP API', () => {
 
   it('answers the health check without auth', async () => {
     const { call } = await setupApp();
-    expect((await call('GET', '/health')).json()).toEqual({ ok: true });
+    expect((await call('GET', '/health')).json()).toMatchObject({ ok: true, api: 'ok', db: 'skipped' });
   });
 });
 
@@ -405,5 +407,74 @@ describe('realtime', () => {
       { userId: ana.id, name: 'Ana', address: 'Calle 1', confirmed: false },
     ]);
     driverWs.terminate();
+  });
+});
+
+describe('health & login throttle', () => {
+  it('reports detailed health status and returns 503 when the database check fails', async () => {
+    let healthy = true;
+    const { app } = await appWorld({
+      checkDatabase: async () => {
+        if (!healthy) throw new Error('connection refused');
+      },
+    });
+    apps.push(app);
+
+    const okRes = await app.inject({ method: 'GET', url: '/health' });
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.json()).toMatchObject({
+      ok: true,
+      api: 'ok',
+      db: 'ok',
+      dbLatencyMs: expect.any(Number),
+      routing: 'disabled',
+      uptimeSeconds: expect.any(Number),
+    });
+
+    healthy = false;
+    const degradedRes = await app.inject({ method: 'GET', url: '/health' });
+    expect(degradedRes.statusCode).toBe(503);
+    expect(degradedRes.json()).toMatchObject({
+      ok: false,
+      api: 'ok',
+      db: 'error',
+      dbLatencyMs: expect.any(Number),
+    });
+  });
+
+  it('locks out an email+IP after repeated failed logins when throttle is enabled, without affecting other users', async () => {
+    const { app } = await appWorld({ loginThrottle: new LoginThrottle({ maxFailures: 3, windowMs: 60_000 }) });
+    apps.push(app);
+
+    for (let i = 0; i < 3; i += 1) {
+      const fail = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email: 'ana@test.dev', password: 'wrong' },
+      });
+      expect(fail.statusCode).toBe(401);
+    }
+
+    const locked = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: 'ana@test.dev', password: 'secret123' },
+    });
+    expect(locked.statusCode).toBe(429);
+    expect(locked.json().error.code).toBe('TOO_MANY_ATTEMPTS');
+
+    // Another user from the same IP is not locked out.
+    const other = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: 'beto@test.dev', password: 'secret123' },
+    });
+    expect(other.statusCode).toBe(200);
+  });
+
+  it('defaults LOGIN_THROTTLE_ENABLED to true and allows disabling it via env', () => {
+    const baseEnv = { DATABASE_URL: 'postgres://localhost/test', JWT_SECRET: 'x'.repeat(32) };
+    expect(loadConfig(baseEnv).LOGIN_THROTTLE_ENABLED).toBe(true);
+    expect(loadConfig({ ...baseEnv, LOGIN_THROTTLE_ENABLED: 'false' }).LOGIN_THROTTLE_ENABLED).toBe(false);
   });
 });
